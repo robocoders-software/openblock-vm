@@ -7,7 +7,7 @@
  */
 const OpenBlockArduinoUnoDevice = require('./arduinoUno');
 
-const ArduinoPeripheral = require('../common/arduino-peripheral');
+const LivePeripheral = require('../common/live-peripheral');
 
 /**
  * The list of USB device filters.
@@ -35,7 +35,8 @@ const SERIAL_CONFIG = {
 const DIVECE_OPT = {
     type: 'arduino',
     fqbn: 'arduino:avr:nano:cpu=atmega328old',
-    firmware: 'arduinoUnoUltra.hex'
+    webUpload: {kind: 'avr', baudRate: 57600, pageSize: 128},
+    firmware: 'nano-live'
 };
 
 const Pins = {
@@ -66,7 +67,7 @@ const Pins = {
 /**
  * Manage communication with a Arduino Nano peripheral over a OpenBlock Link client socket.
  */
-class ArduinoNano extends ArduinoPeripheral{
+class ArduinoNano extends LivePeripheral {
     /**
      * Construct a Arduino communication object.
      * @param {Runtime} runtime - the OpenBlock runtime

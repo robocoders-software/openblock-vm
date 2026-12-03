@@ -10,7 +10,24 @@ const maybeFormatMessage = require('../util/maybe-format-message');
 const BlockType = require('./block-type');
 
 // Local resources server address
-const localResourcesServerUrl = 'http://127.0.0.1:20112/';
+const staticUrl = require('../io/static-url');
+
+// Where the extension catalog and each extension's files come from: static/resources/ of the GUI (written by
+// openblock-gui/scripts/build-extension-catalog.js), or window.OPENBLOCK_RESOURCES_URL (for example the resource
+// server of the Link app, http://127.0.0.1:20112/).
+const resourcesUrl = () => (typeof window !== 'undefined' && window.OPENBLOCK_RESOURCES_URL) ||
+    staticUrl('resources/');
+
+// The catalog in the user's language, or English when that language has none.
+const fetchCatalog = type => {
+    const locale = formatMessage.setup().locale;
+    const get = name => fetch(`${resourcesUrl()}${type}/${name}.json`)
+        .then(response => {
+            if (!response.ok) throw new Error(`${response.status}`);
+            return response.json();
+        });
+    return get(locale).catch(() => get('en'));
+};
 
 // These extensions are currently built into the VM repository but should not be loaded at startup.
 // TODO: move these out into a separate repository?
@@ -297,8 +314,7 @@ class ExtensionManager {
      */
     getDeviceList () {
         return new Promise(resolve => {
-            fetch(`${localResourcesServerUrl}devices/${formatMessage.setup().locale}.json`)
-                .then(response => response.json())
+            fetchCatalog('devices')
                 .then(devices => {
                     // filter unsupported distribution content
                     let filteredDevices = [];
@@ -338,9 +354,9 @@ class ExtensionManager {
 
                     devices = filteredDevices.map(dev => {
                         dev.hide = false;
-                        dev.iconURL = localResourcesServerUrl + dev.iconURL;
-                        dev.connectionIconURL = localResourcesServerUrl + dev.connectionIconURL;
-                        dev.connectionSmallIconURL = localResourcesServerUrl + dev.connectionSmallIconURL;
+                        dev.iconURL = resourcesUrl() + dev.iconURL;
+                        dev.connectionIconURL = resourcesUrl() + dev.connectionIconURL;
+                        dev.connectionSmallIconURL = resourcesUrl() + dev.connectionSmallIconURL;
                         return dev;
                     });
                     return resolve(devices);
@@ -423,8 +439,7 @@ class ExtensionManager {
      */
     getDeviceExtensionsList () {
         return new Promise(resolve => {
-            fetch(`${localResourcesServerUrl}extensions/${formatMessage.setup().locale}.json`)
-                .then(response => response.json())
+            fetchCatalog('extensions')
                 .then(extensions => {
                     // filter unsupported distribution content
                     let filteredExtensions = [];
@@ -438,7 +453,7 @@ class ExtensionManager {
                     });
 
                     extensions = filteredExtensions.map(extension => {
-                        extension.iconURL = localResourcesServerUrl + extension.iconURL;
+                        extension.iconURL = resourcesUrl() + extension.iconURL;
                         if (this.isDeviceExtensionLoaded(extension.extensionId)) {
                             extension.isLoaded = true;
                         }
@@ -481,6 +496,7 @@ class ExtensionManager {
             registerUrls.push(deviceExtension.blocks);
             registerUrls.push(deviceExtension.translations);
             registerUrls.push(deviceExtension.generator);
+            registerUrls.push(deviceExtension.live);
 
             // Remove null values
             registerUrls = registerUrls.filter(url => url !== null && typeof url !== 'undefined' && url !== '');
@@ -488,7 +504,7 @@ class ExtensionManager {
             // If it is a local file, add the localhost address in front
             registerUrls = registerUrls.map(url => {
                 if (!validUrl.isWebUri(url)) {
-                    return localResourcesServerUrl + url;
+                    return resourcesUrl() + url;
                 }
                 return url;
             });
@@ -498,11 +514,17 @@ class ExtensionManager {
             global.registerBlocks = null;
             global.registerGenerators = null;
             global.registerBlocksMessages = null;
+            global.registerLive = null;
 
             loadjs(registerUrls, {returnPromise: true})
                 .then(() => {
                     const getToolboxXML = global.registerToolboxs;
                     this.runtime.addDeviceExtension(deviceExtensionId, getToolboxXML(), deviceExtension.library);
+                    // Live mode: the extension's blocks run by sending commands to the board.
+                    if (global.registerLive) this.runtime.addLiveBlocks(global.registerLive);
+                    else if (this.runtime.isRealtimeMode()) {
+                        this.runtime.emit('DEVICE_EXTENSION_NO_LIVE', deviceExtensionId);
+                    }
 
                     const deviceExtensionsRegister = {
                         defineBlocks: global.registerBlocks,

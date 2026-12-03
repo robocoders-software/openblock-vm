@@ -4,7 +4,7 @@ const ArgumentType = require('../../extension-support/argument-type');
 const BlockType = require('../../extension-support/block-type');
 const ProgramModeType = require('../../extension-support/program-mode-type');
 
-const CommonPeripheral = require('../common/common-peripheral');
+const LivePeripheral = require('../common/live-peripheral');
 
 /**
  * The list of USB device filters.
@@ -33,7 +33,9 @@ const SERIAL_CONFIG = {
  */
 const DIVECE_OPT = {
     type: 'arduino',
-    fqbn: 'Maixduino:k210:m1:toolsloc=default,clksrc=400,burn_baudrate=2000000,burn_tool_firmware=dan'
+    fqbn: 'Maixduino:k210:m1:toolsloc=default,clksrc=400,burn_baudrate=2000000,burn_tool_firmware=dan',
+    webUpload: {kind: 'k210', board: 'dan', baudRate: 2000000},
+    firmware: 'k210-live'
 };
 
 const Pins = {
@@ -138,7 +140,7 @@ const DataType = {
 /**
  * Manage communication with a Arduino K210 peripheral over a OpenBlock Link client socket.
  */
-class ArduinoK210 extends CommonPeripheral{
+class ArduinoK210 extends LivePeripheral {
     /**
      * Construct a Arduino communication object.
      * @param {Runtime} runtime - the OpenBlock runtime
@@ -733,8 +735,7 @@ class OpenBlockArduinoK210Device {
                                 menu: 'interruptMode',
                                 defaultValue: InterrupMode.Rising
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     },
                     {
                         opcode: 'detachInterrupt',
@@ -750,8 +751,7 @@ class OpenBlockArduinoK210Device {
                                 menu: 'pins',
                                 defaultValue: this.DEFAULT_PIN
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     }
                 ],
                 menus: {
@@ -1078,6 +1078,23 @@ class OpenBlockArduinoK210Device {
     setServoOutput (args) {
         this._peripheral.setServoOutput(args.PIN, args.OUT);
         return Promise.resolve();
+    }
+
+    /**
+     * Run the blocks inside when the pin changes (live mode: the board watches the pin and tells the browser).
+     * @param {object} args - the block's arguments.
+     * @param {object} util - the block utility.
+     */
+    attachInterrupt (args, util) {
+        this._peripheral.attachInterruptLive(args.PIN, args.MODE, util);
+    }
+
+    /**
+     * Stop watching the pin.
+     * @param {object} args - the block's arguments.
+     */
+    detachInterrupt (args) {
+        this._peripheral.detachInterruptLive(args.PIN);
     }
 }
 

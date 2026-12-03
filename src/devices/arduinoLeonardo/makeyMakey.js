@@ -1,6 +1,6 @@
 const OpenBlockArduinoLeonardoDevice = require('../arduinoLeonardo/arduinoLeonardo');
 
-const ArduinoPeripheral = require('../common/arduino-peripheral');
+const LivePeripheral = require('../common/live-peripheral');
 
 /**
  * The list of USB device filters.
@@ -34,6 +34,8 @@ const SERIAL_CONFIG = {
 const DIVECE_OPT = {
     type: 'arduino',
     fqbn: 'SparkFun:avr:makeymakey',
+    webUpload: {kind: 'avr109'},
+    firmware: 'makeymakey-live',
     // The time to wait for USB re-recognition after uploading is completed. Darwin and linux will take more time to
     // rerecognize device, therefore, this parameter should be tested and confirmed under Linux or Darwin system.
     postUploadDelay: 3000
@@ -60,7 +62,7 @@ const Pins = {
 /**
   * Manage communication with a Arduino MakeyMakey peripheral over a OpenBlock Link client socket.
   */
-class MakeyMakey extends ArduinoPeripheral{
+class MakeyMakey extends LivePeripheral {
     /**
       * Construct a Arduino communication object.
       * @param {Runtime} runtime - the OpenBlock runtime
@@ -159,6 +161,7 @@ class OpenBlockMakeyMakeyDevice extends OpenBlockArduinoLeonardoDevice{
 
         // Create a new Arduino makeymakey peripheral instance
         this._peripheral = new MakeyMakey(this.runtime, this.DEVICE_ID, originalDeviceId);
+        this._peripheral.numDigitalPins = 18; // A0 is digital pin 18 on the 32u4
     }
 }
 

@@ -4,7 +4,7 @@ const ArgumentType = require('../../extension-support/argument-type');
 const BlockType = require('../../extension-support/block-type');
 const ProgramModeType = require('../../extension-support/program-mode-type');
 
-const CommonPeripheral = require('../common/common-peripheral');
+const LivePeripheral = require('../common/live-peripheral');
 
 /**
  * The list of USB device filters.
@@ -24,7 +24,7 @@ const PNPID_LIST = [
  * @readonly
  */
 const SERIAL_CONFIG = {
-    baudRate: 57600,
+    baudRate: 115200,
     dataBits: 8,
     stopBits: 1
 };
@@ -35,6 +35,10 @@ const SERIAL_CONFIG = {
  */
 const DIVECE_OPT = {
     type: 'arduino',
+    webUpload: {kind: 'esp32'},
+    firmware: 'esp32-live',
+    liveWifi: true, // the live firmware also runs a WebSocket server on the board's Wi-Fi
+    liveBle: true, // the live firmware (openblock-live) also advertises over Bluetooth LE
     // Upload Speed: "921600" for windows, "460800" for mac and linux
     // CPU Frequency: "240MHz (WiFi/BT)"
     // Flash Frequency: "80MHz"
@@ -140,7 +144,7 @@ const DataType = {
 /**
  * Manage communication with a Arduino esp32 peripheral over a OpenBlock Link client socket.
  */
-class ArduinoEsp32 extends CommonPeripheral{
+class ArduinoEsp32 extends LivePeripheral{
     /**
      * Construct a Arduino communication object.
      * @param {Runtime} runtime - the OpenBlock runtime
@@ -953,8 +957,7 @@ class OpenBlockArduinoEsp32Device {
                                 menu: 'interruptMode',
                                 defaultValue: InterrupMode.Rising
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     },
                     {
 
@@ -971,8 +974,7 @@ class OpenBlockArduinoEsp32Device {
                                 menu: 'pins',
                                 defaultValue: Pins.IO4
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     }
                 ],
                 menus: {
@@ -1298,6 +1300,38 @@ class OpenBlockArduinoEsp32Device {
     setServoOutput (args) {
         this._peripheral.setServoOutput(args.PIN, args.OUT);
         return Promise.resolve();
+    }
+
+    /**
+     * Run the blocks inside when the pin changes (live mode: the board watches the pin and tells the browser).
+     * @param {object} args - the block's arguments.
+     * @param {object} util - the block utility.
+     */
+    esp32AttachInterrupt (args, util) {
+        this._peripheral.attachInterruptLive(args.PIN, args.MODE, util);
+    }
+
+    /**
+     * Stop watching the pin.
+     * @param {object} args - the block's arguments.
+     */
+    esp32DetachInterrupt (args) {
+        this._peripheral.detachInterruptLive(args.PIN);
+    }
+
+    /**
+     * @param {object} args - the block's arguments.
+     * @return {Promise.<?number>} the touch reading of the pad.
+     */
+    esp32ReadTouchPin (args) {
+        return this._peripheral.touchRead(args.PIN);
+    }
+
+    /**
+     * @param {object} args - the block's arguments.
+     */
+    esp32SetDACOutput (args) {
+        this._peripheral.dacWrite(args.PIN, args.OUT);
     }
 }
 

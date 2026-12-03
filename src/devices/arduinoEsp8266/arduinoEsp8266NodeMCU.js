@@ -1,4 +1,4 @@
-const CommonPeripheral = require('../common/common-peripheral');
+const LivePeripheral = require('../common/live-peripheral');
 
 const OpenBlockArduinoEsp8266Device = require('./arduinoEsp8266');
 
@@ -19,7 +19,7 @@ const PNPID_LIST = [
  * @readonly
  */
 const SERIAL_CONFIG = {
-    baudRate: 57600,
+    baudRate: 115200,
     dataBits: 8,
     stopBits: 1
 };
@@ -30,6 +30,9 @@ const SERIAL_CONFIG = {
  */
 const DIVECE_OPT = {
     type: 'arduino',
+    webUpload: {kind: 'esp8266'},
+    firmware: 'esp8266-live',
+    liveWifi: true, // the live firmware also runs a WebSocket server on the board's Wi-Fi
     fqbn: {
         darwin: 'esp8266:esp8266:generic:baud=460800',
         linux: 'esp8266:esp8266:generic:baud=460800',
@@ -58,7 +61,7 @@ const Pins = {
 /**
  * Manage communication with a Arduino Esp8266 peripheral over a OpenBlock Link client socket.
  */
-class ArduinoEsp8266NodeMCU extends CommonPeripheral{
+class ArduinoEsp8266NodeMCU extends LivePeripheral {
     /**
      * Construct a Arduino communication object.
      * @param {Runtime} runtime - the OpenBlock runtime
@@ -67,6 +70,7 @@ class ArduinoEsp8266NodeMCU extends CommonPeripheral{
      */
     constructor (runtime, deviceId, originalDeviceId) {
         super(runtime, deviceId, originalDeviceId, PNPID_LIST, SERIAL_CONFIG, DIVECE_OPT);
+        this.resetOnConnect = true;
     }
 }
 

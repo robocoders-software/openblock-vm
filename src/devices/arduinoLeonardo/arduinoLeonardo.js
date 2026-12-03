@@ -4,7 +4,7 @@ const ArgumentType = require('../../extension-support/argument-type');
 const BlockType = require('../../extension-support/block-type');
 const ProgramModeType = require('../../extension-support/program-mode-type');
 
-const ArduinoPeripheral = require('../common/arduino-peripheral');
+const LivePeripheral = require('../common/live-peripheral');
 
 /**
  * The list of USB device filters.
@@ -37,7 +37,9 @@ const DIVECE_OPT = {
     fqbn: 'arduino:avr:leonardo',
     // The time to wait for USB re-recognition after uploading is completed. Darwin and linux will take more time to
     // rerecognize device, therefore, this parameter should be tested and confirmed under Linux or Darwin system.
-    postUploadDelay: 3000
+    postUploadDelay: 3000,
+    webUpload: {kind: 'avr109'},
+    firmware: 'leonardo-live'
 };
 
 const Pins = {
@@ -106,7 +108,7 @@ const DataType = {
 /**
  * Manage communication with a Arduino Leonardo peripheral over a OpenBlock Link client socket.
  */
-class ArduinoLeonardo extends ArduinoPeripheral{
+class ArduinoLeonardo extends LivePeripheral {
     /**
      * Construct a Arduino communication object.
      * @param {Runtime} runtime - the OpenBlock runtime
@@ -478,7 +480,7 @@ class OpenBlockArduinoLeonardoDevice {
         // Create a new Arduino leonardo peripheral instance
         this._peripheral = new ArduinoLeonardo(this.runtime, this.DEVICE_ID, originalDeviceId);
 
-        this._peripheral.numDigitalPins = 14;
+        this._peripheral.numDigitalPins = 18; // A0 is digital pin 18 on the 32u4
     }
 
     /**
@@ -637,8 +639,7 @@ class OpenBlockArduinoLeonardoDevice {
                                 menu: 'interruptMode',
                                 defaultValue: InterrupMode.Rising
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     },
                     {
 
@@ -655,8 +656,7 @@ class OpenBlockArduinoLeonardoDevice {
                                 menu: 'interruptPins',
                                 defaultValue: Pins.D3
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     }
                 ],
                 menus: {
@@ -953,6 +953,23 @@ class OpenBlockArduinoLeonardoDevice {
     setServoOutput (args) {
         this._peripheral.setServoOutput(args.PIN, args.OUT);
         return Promise.resolve();
+    }
+
+    /**
+     * Run the blocks inside when the pin changes (live mode: the board watches the pin and tells the browser).
+     * @param {object} args - the block's arguments.
+     * @param {object} util - the block utility.
+     */
+    attachInterrupt (args, util) {
+        this._peripheral.attachInterruptLive(args.PIN, args.MODE, util);
+    }
+
+    /**
+     * Stop watching the pin.
+     * @param {object} args - the block's arguments.
+     */
+    detachInterrupt (args) {
+        this._peripheral.detachInterruptLive(args.PIN);
     }
 }
 

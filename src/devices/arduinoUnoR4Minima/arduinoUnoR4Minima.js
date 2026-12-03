@@ -4,7 +4,7 @@ const ArgumentType = require('../../extension-support/argument-type');
 const BlockType = require('../../extension-support/block-type');
 const ProgramModeType = require('../../extension-support/program-mode-type');
 
-const ArduinoPeripheral = require('../common/arduino-peripheral');
+const LivePeripheral = require('../common/live-peripheral');
 
 /**
  * The list of USB device filters.
@@ -32,7 +32,9 @@ const SERIAL_CONFIG = {
  */
 const DIVECE_OPT = {
     type: 'arduino',
-    fqbn: 'arduino:renesas_uno:minima'
+    fqbn: 'arduino:renesas_uno:minima',
+    webUpload: {kind: 'dfu'},
+    firmware: 'unor4minima-live'
 };
 
 const Pins = {
@@ -101,7 +103,7 @@ const DataType = {
 /**
  * Manage communication with a Arduino Uno R4 Minima peripheral over a OpenBlock Link client socket.
  */
-class ArduinoUnoR4Minima extends ArduinoPeripheral{
+class ArduinoUnoR4Minima extends LivePeripheral {
     /**
      * Construct a Arduino communication object.
      * @param {Runtime} runtime - the OpenBlock runtime
@@ -624,8 +626,7 @@ class OpenBlockArduinoUnoR4MinimaDevice {
                                 menu: 'interruptMode',
                                 defaultValue: InterrupMode.Rising
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     },
                     {
 
@@ -642,8 +643,7 @@ class OpenBlockArduinoUnoR4MinimaDevice {
                                 menu: 'interruptPins',
                                 defaultValue: Pins.D3
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     }
                 ],
                 menus: {
@@ -940,6 +940,23 @@ class OpenBlockArduinoUnoR4MinimaDevice {
     setServoOutput (args) {
         this._peripheral.setServoOutput(args.PIN, args.OUT);
         return Promise.resolve();
+    }
+
+    /**
+     * Run the blocks inside when the pin changes (live mode: the board watches the pin and tells the browser).
+     * @param {object} args - the block's arguments.
+     * @param {object} util - the block utility.
+     */
+    attachInterrupt (args, util) {
+        this._peripheral.attachInterruptLive(args.PIN, args.MODE, util);
+    }
+
+    /**
+     * Stop watching the pin.
+     * @param {object} args - the block's arguments.
+     */
+    detachInterrupt (args) {
+        this._peripheral.detachInterruptLive(args.PIN);
     }
 }
 

@@ -1,7 +1,8 @@
 const Buffer = require('buffer').Buffer;
 
-const Serialport = require('../../io/serialport');
 const Base64Util = require('../../util/base64-util');
+const {createSerial} = require('../../io/browser-serial');
+const {withLibraries, runWebUpload, webUpload, webUploadFirmware, canWebUpload, abortWebUpload} = require('./web-run');
 
 /**
  * Manage communication with a common peripheral over a OpenBlock Link client socket.
@@ -61,14 +62,85 @@ class CommonPeripheral{
      * @param {string} code - the code want to upload.
      */
     upload (code) {
+        if (this._useWebUpload()) {
+            this._webRun((cb, port) => webUpload(code, this._uploadOpt(), cb, port));
+            return;
+        }
         const base64Str = Buffer.from(code).toString('base64');
         this._serialport.upload(base64Str, this.diveceOpt, 'base64');
+    }
+
+    /**
+     * @return {object} the device option for a browser upload: extension libraries and the board's USB ids.
+     */
+    _uploadOpt () {
+        return withLibraries(this._runtime, this.diveceOpt, this.pnpidList);
+    }
+
+    /**
+     * Run a browser upload: the live serial link must release the port first and takes it back afterwards.
+     * @param {Function} run - (callbacks, port) => Promise
+     * @return {Promise} resolves once the upload has been started.
+     */
+    _webRun (run) {
+        const transport = this._serialport && this._serialport.isBrowser ? this._serialport : null;
+        const link = transport && transport.isConnected() ? transport.link : null;
+        const port = link ? transport.port : null;
+        return runWebUpload(this._runtime, link, port, run, () => this._serialport === transport,
+            () => transport && transport.handleDisconnectError());
+    }
+
+    /**
+     * Close the live serial link so the firmware flasher can use the port, and hand back a way to reopen it.
+     * @return {Promise.<{port: ?object, resume: Function}>} the port in use and a function that gives it back.
+     */
+    async pauseLink () {
+        const transport = this._serialport;
+        if (!(transport && transport.isBrowser && transport.isConnected() && transport.link)) {
+            return {port: null, resume () {}};
+        }
+        const link = transport.link;
+        await link.close();
+        return {
+            port: transport.port,
+            // The flasher may still be closing the port: retry before declaring the connection lost.
+            resume: async () => {
+                for (let i = 0; i < 6; i++) {
+                    try {
+                        await link.open(); // eslint-disable-line no-await-in-loop
+                        return;
+                    } catch (e) {
+                        await new Promise(r => setTimeout(r, 500)); // eslint-disable-line no-await-in-loop
+                    }
+                }
+                transport.handleDisconnectError();
+            }
+        };
+    }
+
+    /**
+     * @return {boolean} whether upload goes through the browser (no Link app connected).
+     */
+    _useWebUpload () {
+        return canWebUpload(this.diveceOpt) &&
+            !(this._serialport && !this._serialport.isBrowser && this._serialport.isConnected());
+    }
+
+    /**
+     * @return {boolean} whether this peripheral can be uploaded to without the Link app.
+     */
+    canWebUpload () {
+        return this._useWebUpload();
     }
 
     /**
      * Called by the runtime when user wants to upload realtime firmware to a peripheral.
      */
     uploadFirmware () {
+        if (this._useWebUpload()) {
+            this._webRun((cb, port) => webUploadFirmware(this._uploadOpt(), cb, port));
+            return;
+        }
         this._serialport.uploadFirmware(this.diveceOpt);
     }
 
@@ -77,6 +149,10 @@ class CommonPeripheral{
      * Called by the runtime when user wants to abort the uploading process.
      */
     abortUpload () {
+        if (this._useWebUpload()) {
+            abortWebUpload();
+            return;
+        }
         this._serialport.abortUpload();
     }
 
@@ -89,7 +165,8 @@ class CommonPeripheral{
         if (this._serialport) {
             this._serialport.disconnect();
         }
-        this._serialport = new Serialport(this._runtime, this._originalDeviceId, {
+        // Chrome/Edge: the board is opened directly with Web Serial. Other browsers: the Link app.
+        this._serialport = createSerial(this._runtime, this._originalDeviceId, {
             filters: {
                 pnpid: listAll ? ['*'] : (pnpidList ? pnpidList : this.pnpidList)
             }

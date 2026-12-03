@@ -268,7 +268,7 @@ class Serialport extends JSONRPC {
      * Handle an error resulting from losing connection to a peripheral realtime protocal.
      *
      * This could be due to:
-     * - peripheral didn't running the realtime protocal like firmata.
+     * - peripheral didn't running the live protocol.
      * - peripheral is not running.
      * @param {string} e - error message.
      */

@@ -1,52 +1,13 @@
-const formatMessage = require('format-message');
 const Buffer = require('buffer').Buffer;
 
-const Serialport = require('../../io/serialport');
+const {createSerial} = require('../../io/browser-serial');
 const Base64Util = require('../../util/base64-util');
 
-const Firmata = require('../../lib/firmata/firmata');
-
-/**
- * A string to report connect firmata timeout.
- * @type {formatMessage}
- */
-const ConnectFirmataTimeout = formatMessage({
-    id: 'arduinoPeripheral.connection.connectFirmataTimeout',
-    default: 'Timeout when try to connect firmata, please download the firmware first',
-    description: 'label for connect firmata timeout'
-});
-
-/**
- * A time interval to send firmata heartbeat(in milliseconds).
- */
-const FrimataHeartbeatInterval = 1000;
-
-/**
- * A time interval to wait (in milliseconds) before reporting to the serialport socket
- * that heartbeat has stopped coming from the peripheral.
- */
-const FrimataHeartbeatTimeout = 2200;
-
-/**
- * A time interval wait (in milliseconds) before reporting to the serialport socket
- * that firmata still hasn't received the ready event.
- */
-const FirmataReadyTimeout = 6500;
-
-/**
- * A time interval to wait deivce report data.
- */
-const FrimataReadTimeout = 2000;
+const {withLibraries, runWebUpload, webUpload, webUploadFirmware, canWebUpload, abortWebUpload} = require('./web-run');
 
 const Level = {
     High: 'HIGH',
     Low: 'LOW'
-};
-
-const Mode = {
-    Input: 'INPUT',
-    Output: 'OUTPUT',
-    InputPullup: 'INPUT_PULLUP'
 };
 
 /**
@@ -101,43 +62,7 @@ class ArduinoPeripheral{
         this._onConnect = this._onConnect.bind(this);
         this._onMessage = this._onMessage.bind(this);
 
-        /**
-         * Firmata connection.
-         * @type {?Firmata}
-         * @private
-         */
-        this._firmata = null;
-
-        /**
-         * Timeout ID for firmata get heartbeat timeout.
-         * @type {number}
-         * @private
-         */
-        this._firmataTimeoutID = null;
-
-        /**
-         * Timeout ID for firmata get ready event timeout.
-         * @type {number}
-         * @private
-         */
-        this._firmataReadyTimeoutID = null;
-
-        /**
-         * Interval ID for firmata send heartbeat.
-         * @type {number}
-         * @private
-         */
-        this._firmataIntervelID = null;
-
-        /**
-         * A flag that is true while firmata is conncted.
-         * @type {boolean}
-         * @private
-         */
-        this._isFirmataConnected = false;
-
         this._startHeartbeat = this._startHeartbeat.bind(this);
-        this._listenHeartbeat = this._listenHeartbeat.bind(this);
         this._handleProgramModeUpdate = this._handleProgramModeUpdate.bind(this);
     }
 
@@ -146,33 +71,44 @@ class ArduinoPeripheral{
      * @param {string} code - the code want to upload.
      */
     upload (code) {
-        // Delete curent firmata. Otherwise, after uploading a new program in upload mode,
-        // when returning to real time mode, since the old fimata service still exists,
-        // an RealtimeDisconnectErrorerror will be reported quickly.
-        if (this._firmata) {
-            this._firmata.removeAllListeners('reportversion');
-            this._firmata.removeAllListeners('ready');
-            delete this._firmata;
+        if (this._useWebUpload()) {
+            // No Link app: compile on a service and flash from the browser (the live link releases the port first).
+            this._webRun((cb, port) => webUpload(code, this._uploadOpt(), cb, port));
+            return;
         }
-
         const base64Str = Buffer.from(code).toString('base64');
         this._serialport.upload(base64Str, this.diveceOpt, 'base64');
+    }
+
+    /**
+     * @return {object} the device option for a browser upload: extension libraries and the board's USB ids.
+     */
+    _uploadOpt () {
+        return withLibraries(this._runtime, this.diveceOpt, this.pnpidList);
+    }
+
+    /**
+     * Run a browser upload: the live link (if connected) releases the port first and takes it back afterwards.
+     * @param {Function} run - (callbacks, port) => Promise
+     * @return {Promise} resolves once the upload has been started.
+     */
+    _webRun (run) {
+        const transport = this._serialport && this._serialport.isBrowser ? this._serialport : null;
+        const link = transport && transport.isConnected() ? transport.link : null;
+        const port = link ? transport.port : null;
+        return runWebUpload(this._runtime, link, port, run, () => this._serialport === transport,
+            () => transport && transport.handleDisconnectError());
     }
 
     /**
      * Called by the runtime when user wants to upload realtime firmware to a peripheral.
      */
     uploadFirmware () {
-        if (this._firmata) {
-            this._firmata.removeAllListeners('reportversion');
-            this._firmata.removeAllListeners('ready');
-            delete this._firmata;
-        }
-        if (this._firmataReadyTimeoutID) {
-            window.clearTimeout(this._firmataReadyTimeoutID);
-            this._firmataReadyTimeoutID = null;
-        }
         this._stopHeartbeat();
+        if (this._useWebUpload()) {
+            this._webRun((cb, port) => webUploadFirmware(this._uploadOpt(), cb, port));
+            return;
+        }
         this._serialport.uploadFirmware(this.diveceOpt);
     }
 
@@ -180,7 +116,56 @@ class ArduinoPeripheral{
      * Called by the runtime when user wants to abort the uploading process.
      */
     abortUpload () {
+        if (this._useWebUpload()) {
+            abortWebUpload();
+            return;
+        }
         this._serialport.abortUpload();
+    }
+
+    /**
+     * Let the firmware flasher dialog use the port: stop the live link and release the port. `resume` gives it
+     * back and starts a fresh handshake (the dialog may have changed the firmware).
+     * @return {Promise.<{port: ?object, resume: Function}>} the port in use and a function that gives it back.
+     */
+    async pauseLink () {
+        const transport = this._serialport;
+        if (!(transport && transport.isBrowser && transport.isConnected() && transport.link)) {
+            return {port: null, resume () {}};
+        }
+        this._stopHeartbeat();
+        const link = transport.link;
+        await link.close();
+        return {
+            port: transport.port,
+            resume: async () => {
+                for (let i = 0; i < 6; i++) {
+                    try {
+                        await link.open(); // eslint-disable-line no-await-in-loop
+                        this._startHeartbeat();
+                        return;
+                    } catch (e) {
+                        await new Promise(r => setTimeout(r, 500)); // eslint-disable-line no-await-in-loop
+                    }
+                }
+                transport.handleDisconnectError();
+            }
+        };
+    }
+
+    /**
+     * @return {boolean} whether upload goes through the browser (no Link app connected).
+     */
+    _useWebUpload () {
+        return canWebUpload(this.diveceOpt) &&
+            !(this._serialport && !this._serialport.isBrowser && this._serialport.isConnected());
+    }
+
+    /**
+     * @return {boolean} whether this peripheral can be uploaded to without the Link app.
+     */
+    canWebUpload () {
+        return this._useWebUpload();
     }
 
     /**
@@ -192,10 +177,13 @@ class ArduinoPeripheral{
         if (this._serialport) {
             this._serialport.disconnect();
         }
-        this._serialport = new Serialport(this._runtime, this._originalDeviceId, {
+        // Chrome/Edge: the board is opened directly with Web Serial. Other browsers: the Link app.
+        this._serialport = createSerial(this._runtime, this._originalDeviceId, {
             filters: {
                 pnpid: listAll ? ['*'] : (pnpidList ? pnpidList : this.pnpidList)
-            }
+            },
+            ble: !!this.diveceOpt.liveBle,
+            wifi: !!this.diveceOpt.liveWifi
         }, this._onConnect, this.reset);
     }
 
@@ -229,15 +217,6 @@ class ArduinoPeripheral{
      * Reset all the state and timeout/interval ids.
      */
     reset () {
-        if (this._firmata) {
-            this._firmata.removeAllListeners('reportversion');
-            this._firmata.removeAllListeners('ready');
-            delete this._firmata;
-        }
-        if (this._firmataReadyTimeoutID) {
-            window.clearTimeout(this._firmataReadyTimeoutID);
-            this._firmataReadyTimeoutID = null;
-        }
         this._stopHeartbeat();
         this._runtime.removeListener(this._runtime.constructor.PROGRAM_MODE_UPDATE, this._handleProgramModeUpdate);
         this._runtime.removeListener(this._runtime.constructor.PERIPHERAL_UPLOAD_SUCCESS, this._startHeartbeat);
@@ -286,118 +265,21 @@ class ArduinoPeripheral{
     }
 
     /**
-     * Start send/recive heartbeat timer.
+     * Start the live-mode link to the board (LivePeripheral does).
      * @private
      */
-    _startHeartbeat () {
-        if (this._runtime.isRealtimeMode()) {
-            // eslint-disable-next-line no-negated-condition
-            if (!this._firmata) {
-                // Start a timeout to report that firmata did not receive the ready event.
-                // This happens after connecting to a device that is not running the firmata service.
-                this._firmataReadyTimeoutID = window.setTimeout(() => {
-                    this._serialport.handleRealtimeDisconnectError(ConnectFirmataTimeout);
-                }, FirmataReadyTimeout);
-
-                this._firmata = new Firmata(this.send.bind(this));
-                this._firmata.once('ready', () => {
-                    if (this._firmataReadyTimeoutID) {
-                        window.clearTimeout(this._firmataReadyTimeoutID);
-                        this._firmataReadyTimeoutID = null;
-                    }
-
-                    // Receiving a ready event indicates that the firmata service has been initialized.
-                    this._isFirmataConnected = true;
-                    this._serialport.handleRealtimeConnectSucess();
-
-                    // Start the heartbeat listener.
-                    this._firmata.on('reportversion', this._listenHeartbeat);
-
-                    this._firmataIntervelID = window.setInterval(() => {
-                        // Send reportVersion request as heartbeat.
-                        this._firmata.reportVersion(() => { });
-                    }, FrimataHeartbeatInterval);
-
-                    // Start a timer if heartbeat timeout means failed to connect firmata.
-                    this._firmataTimeoutID = window.setTimeout(() => {
-                        this._isFirmataConnected = false;
-                        this._serialport.handleRealtimeDisconnectError(ConnectFirmataTimeout);
-                    }, FrimataHeartbeatTimeout);
-                });
-            } else {
-                this._stopHeartbeat();
-
-                this._firmataIntervelID = window.setInterval(() => {
-                    // Send reportVersion request as heartbeat.
-                    this._firmata.reportVersion(() => { });
-                }, FrimataHeartbeatInterval);
-
-                // Start a timer if heartbeat timeout means failed to connect firmata.
-                this._firmataTimeoutID = window.setTimeout(() => {
-                    this._isFirmataConnected = false;
-                    this._serialport.handleRealtimeDisconnectError(ConnectFirmataTimeout);
-                }, FrimataHeartbeatTimeout);
-            }
-        }
-    }
+    _startHeartbeat () {}
 
     /**
-     * Stop send/recive heartbeat timer.
+     * Stop the live-mode link (LivePeripheral does).
      * @private
      */
-    _stopHeartbeat () {
-        if (this._firmataTimeoutID) {
-            window.clearTimeout(this._firmataTimeoutID);
-            this._firmataTimeoutID = null;
-        }
-        if (this._firmataIntervelID) {
-            window.clearInterval(this._firmataIntervelID);
-            this._firmataIntervelID = null;
-        }
-        this._isFirmataConnected = false;
-    }
+    _stopHeartbeat () {}
 
     /**
-     * Listen the heartbeat and emit connection state event.
-     * @private
+     * Start or stop the live link when the program mode changes (LivePeripheral does).
      */
-    _listenHeartbeat () {
-        if (!this._isFirmataConnected) {
-            this._isFirmataConnected = true;
-            this._serialport.handleRealtimeConnectSucess();
-        }
-        // Reset the timeout timer
-        window.clearTimeout(this._firmataTimeoutID);
-        this._firmataTimeoutID = window.setTimeout(() => {
-            this._isFirmataConnected = false;
-            this._serialport.handleRealtimeDisconnectError(ConnectFirmataTimeout);
-        }, FrimataHeartbeatTimeout);
-    }
-
-    /**
-     * Handle the program mode update event. If in realtime mode start the heartbeat else stop.
-     */
-    _handleProgramModeUpdate () {
-        if (this._runtime.isRealtimeMode()) {
-            this._startHeartbeat();
-        } else {
-            // If _firmataReadyTimeoutID is still not null when switching to upload mode, it means
-            // that the Firmata protocol has not completed the initial communication, reset the
-            // firmata and wait for the next connection.
-            if (this._firmataReadyTimeoutID) {
-                if (this._firmata) {
-                    this._firmata.removeAllListeners('reportversion');
-                    this._firmata.removeAllListeners('ready');
-                    delete this._firmata;
-                }
-                if (this._firmataReadyTimeoutID) {
-                    window.clearTimeout(this._firmataReadyTimeoutID);
-                    this._firmataReadyTimeoutID = null;
-                }
-            }
-            this._stopHeartbeat();
-        }
-    }
+    _handleProgramModeUpdate () {}
 
     /**
      * Starts reading data from peripheral after serialport has connected to it.
@@ -413,28 +295,19 @@ class ArduinoPeripheral{
     }
 
     /**
-     * Process the sensor data from the incoming serialport characteristic.
+     * Process the data from the incoming serialport characteristic (the board's console output in upload mode).
      * @param {object} base64 - the incoming serialport data.
      * @private
      */
     _onMessage (base64) {
-        if (this._runtime.isRealtimeMode()) {
-            const data = Base64Util.base64ToUint8Array(base64);
-            this._firmata.onReciveData(data);
-        } else {
-            const consoleData = Buffer.from(base64, 'base64');
-            this._runtime.emit(this._runtime.constructor.PERIPHERAL_RECIVE_DATA, consoleData);
-        }
+        const consoleData = Buffer.from(base64, 'base64');
+        this._runtime.emit(this._runtime.constructor.PERIPHERAL_RECIVE_DATA, consoleData);
     }
 
     /**
-     * Return true if peripheral has connected to firmata and program mode is realtime.
-     * @return {boolean} - whether the peripheral is ready for realtime mode communication.
+     * @return {boolean} whether the board answers live commands (LivePeripheral does).
      */
     isReady () {
-        if (this._runtime.isRealtimeMode() && this._isFirmataConnected) {
-            return true;
-        }
         return false;
     }
 
@@ -458,118 +331,6 @@ class ArduinoPeripheral{
             return 1;
         }
         return 0;
-    }
-
-    /**
-     * @param {PIN} pin - the pin to set.
-     * @param {MODE} mode - the pin mode to set.
-     */
-    setPinMode (pin, mode) {
-        if (this.isReady()) {
-            pin = this.parsePin(pin);
-            switch (mode) {
-            case Mode.Input:
-                mode = this._firmata.MODES.INPUT;
-                break;
-            case Mode.Output:
-                mode = this._firmata.MODES.OUTPUT;
-                break;
-            case Mode.InputPullup:
-                mode = this._firmata.MODES.PULLUP;
-                break;
-            }
-            this._firmata.pinMode(pin, mode);
-        }
-    }
-
-    /**
-     * @param {PIN} pin - the pin to set.
-     * @param {LEVEL} level - the pin level to set.
-     */
-    setDigitalOutput (pin, level) {
-        if (this.isReady()) {
-            pin = this.parsePin(pin);
-            level = this.parseLevel(level);
-            this._firmata.digitalWrite(pin, level);
-        }
-    }
-
-    /**
-     * @param {PIN} pin - the pin to set.
-     * @param {VALUE} value - the pwm value to set.
-     */
-    setPwmOutput (pin, value) {
-        if (this.isReady()) {
-            pin = this.parsePin(pin);
-            if (value < 0) {
-                value = 0;
-            }
-            if (value > 255) {
-                value = 255;
-            }
-            this._firmata.pinMode(pin, this._firmata.MODES.PWM);
-            this._firmata.pwmWrite(pin, value);
-        }
-    }
-
-    /**
-     * @param {PIN} pin - the pin to read.
-     * @return {Promise} - a Promise that resolves when read from peripheral.
-     */
-    readDigitalPin (pin) {
-        if (this.isReady()) {
-            pin = this.parsePin(pin);
-            return new Promise(resolve => {
-                this._firmata.digitalRead(pin, value => {
-                    resolve(value);
-                });
-                window.setTimeout(() => {
-                    resolve();
-                }, FrimataReadTimeout);
-            });
-        }
-    }
-
-    /**
-     * @param {PIN} pin - the pin to read.
-     * @return {Promise} - a Promise that resolves when read from peripheral.
-     */
-    readAnalogPin (pin) {
-        if (this.isReady()) {
-            pin = this.parsePin(pin);
-            // Shifting to analog pin number.
-            pin = pin - this.numDigitalPins;
-            this._firmata.pinMode(pin, this._firmata.MODES.ANALOG);
-            return new Promise(resolve => {
-                this._firmata.analogRead(pin, value => {
-                    resolve(value);
-                });
-                window.setTimeout(() => {
-                    resolve();
-                }, FrimataReadTimeout);
-            });
-        }
-    }
-
-    /**
-     * @param {PIN} pin - the pin to set.
-     * @param {VALUE} value - the degree to set.
-     */
-    setServoOutput (pin, value) {
-        if (this.isReady()) {
-            pin = this.parsePin(pin);
-            if (value < 0) {
-                value = 0;
-            }
-            if (value > 180) {
-                value = 180;
-            }
-            this._firmata.pinMode(pin, this._firmata.MODES.PWM);
-            this._firmata.pwmWrite(pin, value);
-
-            this._firmata.servoConfig(pin, 600, 2400);
-            this._firmata.servoWrite(pin, value);
-        }
     }
 }
 

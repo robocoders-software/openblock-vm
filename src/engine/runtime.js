@@ -1,4 +1,6 @@
 const EventEmitter = require('events');
+const {OPCODES: LIVE_OPCODES} = require('../io/live/opcodes');
+const liveHelpers = require('../io/live/helpers');
 const {OrderedMap} = require('immutable');
 
 const ArgumentType = require('../extension-support/argument-type');
@@ -870,6 +872,15 @@ class Runtime extends EventEmitter {
      */
     static get PERIPHERAL_UPLOAD_STDOUT () {
         return 'PERIPHERAL_UPLOAD_STDOUT';
+    }
+
+    /**
+     * Event name for reporting the state of one of the five upload steps (browser uploads).
+     * Payload: {stage: 'generate'|'prepare'|'connect'|'transfer'|'restart', status, detail}.
+     * @const {string}
+     */
+    static get PERIPHERAL_UPLOAD_STAGE () {
+        return 'PERIPHERAL_UPLOAD_STAGE';
     }
 
     /**
@@ -1765,7 +1776,10 @@ class Runtime extends EventEmitter {
         if (this._device.deviceId === null) {
             return this.generateXMLfromBlockInfo(target, this._blockInfo);
         } else if (this.isRealtimeMode()) {
-            return this.generateXMLfromBlockInfo(target, this._deviceBlockInfo.concat(this._blockInfo));
+            // Block extensions (DHT, LCD, ...) stay listed in live mode: their live.js runs them, and the GUI greys
+            // out the blocks a board cannot run live.
+            return this.generateXMLfromBlockInfo(target, this._deviceBlockInfo.concat(this._blockInfo))
+                .concat(_loadedDeviceExtensionsInfo);
         }
         return this.generateXMLfromBlockInfo(target, this._deviceBlockInfo).concat(_loadedDeviceExtensionsInfo);
     }
@@ -1923,6 +1937,67 @@ class Runtime extends EventEmitter {
         if (this.peripheralExtensions[deviceId]) {
             this.peripheralExtensions[deviceId].upload(code);
         }
+    }
+
+    /**
+     * Release the board's serial port while another tool (the firmware flasher) uses it.
+     * @param {string} deviceId - the id of the device.
+     * @return {Promise.<{port: ?object, resume: Function}>} the port in use and a function that gives it back.
+     */
+    pausePeripheralLink (deviceId) {
+        deviceId = this.analysisRealDeviceId(deviceId);
+        const peripheral = this.peripheralExtensions[deviceId];
+        if (peripheral && peripheral.pauseLink) return peripheral.pauseLink();
+        return Promise.resolve({port: null, resume () {}});
+    }
+
+    /**
+     * What the connected board said about itself, for the status panel.
+     * @param {string} deviceId - the id of the device.
+     * @return {?object} {live, transport, firmware} (firmware: the HELLO reply or null), or null without a peripheral.
+     */
+    getPeripheralInfo (deviceId) {
+        const peripheral = this.peripheralExtensions[this.analysisRealDeviceId(deviceId)];
+        if (!peripheral) return null;
+        const link = peripheral._serialport && peripheral._serialport.link;
+        return {
+            live: !!(peripheral.isReady && peripheral.isReady()),
+            transport: link && link.isBle ? 'bluetooth' : (link && link.isWifi ? 'wifi' : 'usb'),
+            firmware: peripheral.firmwareInfo || null
+        };
+    }
+
+    /**
+     * Send one live-protocol command to the board (the status panel uses it to set the Wi-Fi).
+     * @param {string} deviceId - the id of the device.
+     * @param {number} opcode - the command.
+     * @param {Array.<number>} payload - argument bytes.
+     * @param {object} options - see CommandClient.send.
+     * @return {Promise.<?Uint8Array>} the reply payload, or null.
+     */
+    sendPeripheralCommand (deviceId, opcode, payload, options) {
+        const peripheral = this.peripheralExtensions[this.analysisRealDeviceId(deviceId)];
+        return peripheral && peripheral.command ? peripheral.command(opcode, payload, options) : Promise.resolve(null);
+    }
+
+    /**
+     * @param {string} deviceId - the id of the device.
+     * @return {boolean} whether the device can be uploaded to from the browser, without the Link app.
+     */
+    canWebUpload (deviceId) {
+        deviceId = this.analysisRealDeviceId(deviceId);
+        const peripheral = this.peripheralExtensions[deviceId];
+        return !!(peripheral && peripheral.canWebUpload && peripheral.canWebUpload());
+    }
+
+    /**
+     * @param {string} deviceId - the id of the device.
+     * @return {?object} the device option (fqbn, webUpload) when it can be uploaded from the browser.
+     */
+    getWebUploadOption (deviceId) {
+        deviceId = this.analysisRealDeviceId(deviceId);
+        const peripheral = this.peripheralExtensions[deviceId];
+        return peripheral && peripheral.diveceOpt && peripheral.diveceOpt.webUpload ? peripheral.diveceOpt : null;
     }
 
     /**
@@ -2614,6 +2689,23 @@ class Runtime extends EventEmitter {
      */
     addDeviceExtension (id, xml, library) {
         this._loadedDeviceExtensions.set(id, {xml: xml, library: library});
+    }
+
+    /**
+     * Make a block extension's blocks runnable in live mode. `register` (the extension's live.js) is called with
+     * helpers and returns {blockOpcode: function (args) {...}}; each function runs when the block executes.
+     * @param {Function} register - function ({OPCODES, device}) returning the block functions.
+     */
+    addLiveBlocks (register) {
+        const live = register({
+            OPCODES: LIVE_OPCODES,
+            util: liveHelpers,
+            // The peripheral of the device being programmed: it has command(opcode, bytes) once connected.
+            device: () => this.peripheralExtensions[this._device.deviceId]
+        });
+        Object.keys(live).forEach(opcode => {
+            this._primitives[opcode] = live[opcode];
+        });
     }
 
     /**

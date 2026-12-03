@@ -4,7 +4,7 @@ const ArgumentType = require('../../extension-support/argument-type');
 const BlockType = require('../../extension-support/block-type');
 const ProgramModeType = require('../../extension-support/program-mode-type');
 
-const CommonPeripheral = require('../common/common-peripheral');
+const LivePeripheral = require('../common/live-peripheral');
 
 /**
  * The list of USB device filters.
@@ -25,7 +25,7 @@ const PNPID_LIST = [
  * @readonly
  */
 const SERIAL_CONFIG = {
-    baudRate: 57600,
+    baudRate: 115200,
     dataBits: 8,
     stopBits: 1
 };
@@ -36,6 +36,9 @@ const SERIAL_CONFIG = {
  */
 const DIVECE_OPT = {
     type: 'arduino',
+    webUpload: {kind: 'esp8266'},
+    firmware: 'esp8266-live',
+    liveWifi: true, // the live firmware also runs a WebSocket server on the board's Wi-Fi
     fqbn: {
         darwin: 'esp8266:esp8266:generic:baud=460800',
         linux: 'esp8266:esp8266:generic:baud=460800',
@@ -106,7 +109,7 @@ const DataType = {
 /**
  * Manage communication with a Arduino Esp8266 peripheral over a OpenBlock Link client socket.
  */
-class ArduinoEsp8266 extends CommonPeripheral{
+class ArduinoEsp8266 extends LivePeripheral {
     /**
      * Construct a Arduino communication object.
      * @param {Runtime} runtime - the OpenBlock runtime
@@ -115,6 +118,7 @@ class ArduinoEsp8266 extends CommonPeripheral{
      */
     constructor (runtime, deviceId, originalDeviceId) {
         super(runtime, deviceId, originalDeviceId, PNPID_LIST, SERIAL_CONFIG, DIVECE_OPT);
+        this.resetOnConnect = true;
     }
 }
 
@@ -707,8 +711,7 @@ class OpenBlockArduinoEsp8266Device {
                                 menu: 'interruptMode',
                                 defaultValue: InterrupMode.Rising
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     },
                     {
 
@@ -725,8 +728,7 @@ class OpenBlockArduinoEsp8266Device {
                                 menu: 'interruptPins',
                                 defaultValue: this.DEFAULT_PWM_AND_INTERRUPT_PIN
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     }
                 ],
                 menus: {
@@ -1004,6 +1006,23 @@ class OpenBlockArduinoEsp8266Device {
      */
     readAnalogPin (args) {
         return this._peripheral.readAnalogPin(args.PIN);
+    }
+
+    /**
+     * Run the blocks inside when the pin changes (live mode: the board watches the pin and tells the browser).
+     * @param {object} args - the block's arguments.
+     * @param {object} util - the block utility.
+     */
+    esp8266AttachInterrupt (args, util) {
+        this._peripheral.attachInterruptLive(args.PIN, args.MODE, util);
+    }
+
+    /**
+     * Stop watching the pin.
+     * @param {object} args - the block's arguments.
+     */
+    detachInterrupt (args) {
+        this._peripheral.detachInterruptLive(args.PIN);
     }
 }
 

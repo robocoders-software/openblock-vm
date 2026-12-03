@@ -181,8 +181,11 @@ class VirtualMachine extends EventEmitter {
         this.runtime.on(Runtime.PERIPHERAL_UPLOAD_ERROR, info =>
             this.emit(Runtime.PERIPHERAL_UPLOAD_ERROR, info)
         );
-        this.runtime.on(Runtime.PERIPHERAL_UPLOAD_SUCCESS, aborted =>
-            this.emit(Runtime.PERIPHERAL_UPLOAD_SUCCESS, aborted)
+        this.runtime.on(Runtime.PERIPHERAL_UPLOAD_STAGE, info =>
+            this.emit(Runtime.PERIPHERAL_UPLOAD_STAGE, info)
+        );
+        this.runtime.on(Runtime.PERIPHERAL_UPLOAD_SUCCESS, (aborted, result) =>
+            this.emit(Runtime.PERIPHERAL_UPLOAD_SUCCESS, aborted, result)
         );
         this.runtime.on(Runtime.MIC_LISTENING, listening => {
             this.emit(Runtime.MIC_LISTENING, listening);
@@ -360,6 +363,50 @@ class VirtualMachine extends EventEmitter {
      */
     uploadToPeripheral (extensionId, code) {
         return this.runtime.uploadToPeripheral(extensionId, code);
+    }
+
+    /**
+     * @param {string} extensionId - the id of the device.
+     * @param {number} opcode - the live command.
+     * @param {Array.<number>} payload - argument bytes.
+     * @param {object} options - see CommandClient.send.
+     * @return {Promise.<?Uint8Array>} the reply payload, or null.
+     */
+    sendPeripheralCommand (extensionId, opcode, payload, options) {
+        return this.runtime.sendPeripheralCommand(extensionId, opcode, payload, options);
+    }
+
+    /**
+     * @param {string} extensionId - the id of the device.
+     * @return {?object} {live, transport, firmware} of the connected board.
+     */
+    getPeripheralInfo (extensionId) {
+        return this.runtime.getPeripheralInfo(extensionId);
+    }
+
+    /**
+     * @param {string} extensionId - the id of the device.
+     * @return {boolean} whether the device can be uploaded to from the browser.
+     */
+    canWebUpload (extensionId) {
+        return this.runtime.canWebUpload(extensionId);
+    }
+
+    /**
+     * Release the board's serial port for the firmware flasher.
+     * @param {string} extensionId - the id of the extension.
+     * @return {Promise.<{port: ?object, resume: Function}>} the port in use and a function that gives it back.
+     */
+    pausePeripheralLink (extensionId) {
+        return this.runtime.pausePeripheralLink(extensionId);
+    }
+
+    /**
+     * @param {string} extensionId - the id of the extension.
+     * @return {?object} the device option (fqbn, webUpload) when browser upload is possible.
+     */
+    getWebUploadOption (extensionId) {
+        return this.runtime.getWebUploadOption(extensionId);
     }
 
     /**

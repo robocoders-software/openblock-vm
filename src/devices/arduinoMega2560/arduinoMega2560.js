@@ -4,7 +4,7 @@ const ArgumentType = require('../../extension-support/argument-type');
 const BlockType = require('../../extension-support/block-type');
 const ProgramModeType = require('../../extension-support/program-mode-type');
 
-const ArduinoPeripheral = require('../common/arduino-peripheral');
+const LivePeripheral = require('../common/live-peripheral');
 
 /**
  * The list of USB device filters.
@@ -39,7 +39,8 @@ const SERIAL_CONFIG = {
 const DIVECE_OPT = {
     type: 'arduino',
     fqbn: 'arduino:avr:mega:cpu=atmega2560',
-    firmware: 'arduinoMega2560.hex'
+    firmware: 'mega-live',
+    webUpload: {kind: 'avr2', baudRate: 115200, pageSize: 256}
 };
 
 const Pins = {
@@ -165,7 +166,7 @@ const DataType = {
 /**
  * Manage communication with a Arduino Mega2560 peripheral over a OpenBlock Link client socket.
  */
-class ArduinoMega2560 extends ArduinoPeripheral{
+class ArduinoMega2560 extends LivePeripheral {
     /**
      * Construct a Arduino communication object.
      * @param {Runtime} runtime - the OpenBlock runtime
@@ -1001,8 +1002,7 @@ class OpenBlockArduinoMega2560Device {
                                 menu: 'interruptMode',
                                 defaultValue: InterrupMode.Rising
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     },
                     {
 
@@ -1019,8 +1019,7 @@ class OpenBlockArduinoMega2560Device {
                                 menu: 'interruptPins',
                                 defaultValue: Pins.D3
                             }
-                        },
-                        programMode: [ProgramModeType.UPLOAD]
+                        }
                     }
                 ],
                 menus: {
@@ -1342,6 +1341,23 @@ class OpenBlockArduinoMega2560Device {
     setServoOutput (args) {
         this._peripheral.setServoOutput(args.PIN, args.OUT);
         return Promise.resolve();
+    }
+
+    /**
+     * Run the blocks inside when the pin changes (live mode: the board watches the pin and tells the browser).
+     * @param {object} args - the block's arguments.
+     * @param {object} util - the block utility.
+     */
+    attachInterrupt (args, util) {
+        this._peripheral.attachInterruptLive(args.PIN, args.MODE, util);
+    }
+
+    /**
+     * Stop watching the pin.
+     * @param {object} args - the block's arguments.
+     */
+    detachInterrupt (args) {
+        this._peripheral.detachInterruptLive(args.PIN);
     }
 }
 

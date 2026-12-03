@@ -3,7 +3,9 @@
 const ArgumentType = require('../../extension-support/argument-type');
 const BlockType = require('../../extension-support/block-type');
 
-const CommonPeripheral = require('../common/common-peripheral');
+const ProgramModeType = require('../../extension-support/program-mode-type');
+
+const LivePeripheral = require('../common/live-peripheral');
 
 /**
 * The list of USB device filters.
@@ -28,7 +30,9 @@ const SERIAL_CONFIG = {
  * @readonly
  */
 const DIVECE_OPT = {
-    type: 'microbit'
+    type: 'microbit',
+    webUpload: {kind: 'microbit'},
+    firmware: 'microbit-live'
 };
 
 const LedState = {
@@ -89,7 +93,7 @@ const Level = {
 /**
  * Manage communication with a Microbit peripheral over a OpenBlock Link client socket.
  */
-class Microbit extends CommonPeripheral{
+class Microbit extends LivePeripheral {
     /**
      * Construct a Microbit communication object.
      * @param {Runtime} runtime - the OpenBlock runtime
@@ -98,6 +102,16 @@ class Microbit extends CommonPeripheral{
      */
     constructor (runtime, deviceId, originalDeviceId) {
         super(runtime, deviceId, originalDeviceId, PNPID_LIST, SERIAL_CONFIG, DIVECE_OPT);
+    }
+
+    // The micro:bit's level menu uses '1' and '0'.
+    parseLevel (level) {
+        return level === Level.High ? 1 : 0;
+    }
+
+    // The pwm block sends 0-1023; the protocol carries 0-255 and the micro:bit program scales it back.
+    setPwmOutput (pin, value) {
+        return super.setPwmOutput(pin, Math.round((Number(value) || 0) * 255 / 1023));
     }
 }
 
@@ -576,7 +590,8 @@ class OpenBlockMicrobitDevice {
                             menu: 'touchPins',
                             defaultValue: Pins.P0
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 }
             ],
             menus: {
@@ -619,7 +634,8 @@ class OpenBlockMicrobitDevice {
                             type: ArgumentType.MATRIX,
                             defaultValue: '0101010101100010101000100'
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 {
                     opcode: 'showImageUntil',
@@ -638,7 +654,8 @@ class OpenBlockMicrobitDevice {
                             type: ArgumentType.NUMBER,
                             defaultValue: '1'
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 {
                     opcode: 'show',
@@ -653,7 +670,8 @@ class OpenBlockMicrobitDevice {
                             type: ArgumentType.STRING,
                             defaultValue: 'Hello RoboCoders'
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 {
                     opcode: 'showUntilScrollDone',
@@ -668,7 +686,8 @@ class OpenBlockMicrobitDevice {
                             type: ArgumentType.STRING,
                             defaultValue: 'Hello RoboCoders'
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 '---',
                 {
@@ -678,7 +697,8 @@ class OpenBlockMicrobitDevice {
                         default: 'clear screen',
                         description: 'microbit clear display'
                     }),
-                    blockType: BlockType.COMMAND
+                    blockType: BlockType.COMMAND,
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 '---',
                 {
@@ -703,7 +723,8 @@ class OpenBlockMicrobitDevice {
                             type: ArgumentType.NUMBER,
                             defaultValue: '0'
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 {
                     opcode: 'showOnPiexlbrightness',
@@ -727,7 +748,8 @@ class OpenBlockMicrobitDevice {
                             menu: 'ledBrightness',
                             defaultValue: '9'
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 }
             ],
             menus: {
@@ -766,7 +788,8 @@ class OpenBlockMicrobitDevice {
                             menu: 'keys',
                             defaultValue: Key.A
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 '---',
                 {
@@ -783,7 +806,8 @@ class OpenBlockMicrobitDevice {
                             menu: 'gestrues',
                             defaultValue: Gestrue.Shake
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 {
                     opcode: 'axisAcceleration',
@@ -799,7 +823,8 @@ class OpenBlockMicrobitDevice {
                             menu: 'axis',
                             defaultValue: Axis.X
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 '---',
                 {
@@ -810,7 +835,8 @@ class OpenBlockMicrobitDevice {
                         description: 'microbit compass angle'
                     }),
                     blockType: BlockType.REPORTER,
-                    disableMonitor: true
+                    disableMonitor: true,
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 {
                     opcode: 'compassMagneticDensity',
@@ -820,7 +846,8 @@ class OpenBlockMicrobitDevice {
                         description: 'microbit compass magnetic density'
                     }),
                     blockType: BlockType.REPORTER,
-                    disableMonitor: true
+                    disableMonitor: true,
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 {
                     opcode: 'calibrateCompass',
@@ -829,7 +856,8 @@ class OpenBlockMicrobitDevice {
                         default: 'calibrate compass',
                         description: 'microbit calibrate compass'
                     }),
-                    blockType: BlockType.COMMAND
+                    blockType: BlockType.COMMAND,
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 '---',
                 {
@@ -840,7 +868,8 @@ class OpenBlockMicrobitDevice {
                         description: 'microbit light level'
                     }),
                     blockType: BlockType.REPORTER,
-                    disableMonitor: true
+                    disableMonitor: true,
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 '---',
                 {
@@ -851,7 +880,8 @@ class OpenBlockMicrobitDevice {
                         description: 'microbit temperature'
                     }),
                     blockType: BlockType.REPORTER,
-                    disableMonitor: true
+                    disableMonitor: true,
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 '---',
                 {
@@ -862,7 +892,8 @@ class OpenBlockMicrobitDevice {
                         description: 'microbit running time'
                     }),
                     blockType: BlockType.REPORTER,
-                    disableMonitor: true
+                    disableMonitor: true,
+                    programMode: [ProgramModeType.UPLOAD]
                 }
             ],
             menus: {
@@ -896,7 +927,8 @@ class OpenBlockMicrobitDevice {
                         default: 'open wireless communication',
                         description: 'microbit open wireless communication'
                     }),
-                    blockType: BlockType.COMMAND
+                    blockType: BlockType.COMMAND,
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 {
                     opcode: 'closeWirelessCommunication',
@@ -905,7 +937,8 @@ class OpenBlockMicrobitDevice {
                         default: 'close wireless communication',
                         description: 'microbit close wireless communication'
                     }),
-                    blockType: BlockType.COMMAND
+                    blockType: BlockType.COMMAND,
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 {
                     opcode: 'resetWirelessCommunication',
@@ -914,7 +947,8 @@ class OpenBlockMicrobitDevice {
                         default: 'reset wireless communication',
                         description: 'microbit reset wireless communication'
                     }),
-                    blockType: BlockType.COMMAND
+                    blockType: BlockType.COMMAND,
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 '---',
                 {
@@ -930,7 +964,8 @@ class OpenBlockMicrobitDevice {
                             type: ArgumentType.STRING,
                             defaultValue: 'Hello RoboCoders'
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 {
                     opcode: 'receiveWirelessMessage',
@@ -940,7 +975,8 @@ class OpenBlockMicrobitDevice {
                         description: 'microbit receive wireless message'
                     }),
                     blockType: BlockType.REPORTER,
-                    disableMonitor: true
+                    disableMonitor: true,
+                    programMode: [ProgramModeType.UPLOAD]
                 },
                 {
                     opcode: 'setWirelessCommunicationChannel',
@@ -956,7 +992,8 @@ class OpenBlockMicrobitDevice {
                             menu: 'channel',
                             defaultValue: '0'
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 }
             ],
             menus: {
@@ -990,7 +1027,8 @@ class OpenBlockMicrobitDevice {
                             type: ArgumentType.STRING,
                             defaultValue: 'Hello RoboCoders'
                         }
-                    }
+                    },
+                    programMode: [ProgramModeType.UPLOAD]
                 }
             ],
             menus: { }
