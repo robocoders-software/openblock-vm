@@ -1,4 +1,5 @@
 const Buffer = require('buffer').Buffer;
+require('./serial-fallback'); // decides navigator.serial (polyfill, or hidden in the desktop app) before any use
 const Serialport = require('./serialport');
 const WebSerialLink = require('./web-serial-link');
 const {BleSerialLink, NUS_SERVICE, NORDIC_SERVICE} = require('./ble-serial-link');
