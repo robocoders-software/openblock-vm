@@ -214,6 +214,60 @@ test('live peripheral gates blocks the firmware lacks and dispatches events', as
     t.end();
 });
 
+test('pairing: the cable adds this laptop, a refused Bluetooth laptop is told so', async t => {
+    global.window = global;
+    const store = {};
+    global.localStorage = {
+        getItem: k => store[k] || null,
+        setItem: (k, v) => {
+            store[k] = v;
+        }
+    };
+    const navigatorStub = {serial: {addEventListener () {}}};
+    Object.defineProperty(global, 'navigator', {value: navigatorStub, configurable: true});
+    const LivePeripheral = require('../../src/devices/common/live-peripheral'); // eslint-disable-line global-require
+    const runtime = new EventEmitter();
+    runtime.registerPeripheralExtension = () => {};
+    runtime.setRealtimeBaudrate = () => {};
+    runtime.isRealtimeMode = () => true;
+    const peripheral = new LivePeripheral(runtime, 'dev', 'orig_dev', [], {baudRate: 115200}, {});
+    const replies = {};
+    const asked = [];
+    peripheral._client = {
+        close () {},
+        send: op => {
+            asked.push(op);
+            return Promise.resolve(replies[op]);
+        }
+    };
+    replies[OPCODES.AUTH_NONCE] = new Uint8Array(16).fill(7);
+    replies[OPCODES.KEY_ADD] = new Uint8Array([1]);
+    const link = {isBle: false};
+    peripheral._serialport = {link, isConnected: () => false};
+
+    t.equal(await peripheral._pair(), true);
+    t.equal(peripheral.pairing, 'paired', 'by cable the key goes in');
+    t.ok(asked.includes(OPCODES.KEY_ADD));
+
+    link.isBle = true;
+    replies[OPCODES.AUTH] = new Uint8Array([0]);
+    t.equal(await peripheral._pair(), false, 'over Bluetooth a wrong proof is refused');
+    t.equal(peripheral.pairing, 'refused');
+    // The link is closed by the time the Connected window asks.
+    const err = await peripheral.startLive().catch(e => e);
+    t.equal(err.code, 'NOT_PAIRED', 'asked late, still told why');
+
+    replies[OPCODES.AUTH] = new Uint8Array([1]);
+    t.equal(await peripheral._pair(), true);
+    t.equal(peripheral.pairing, 'paired', 'a trusted laptop gets in');
+
+    replies[OPCODES.AUTH_NONCE] = new Uint8Array(0);
+    await peripheral._pair();
+    t.equal(peripheral.pairing, null, 'firmware without pairing: nothing to say');
+    peripheral._stopHeartbeat();
+    t.end();
+});
+
 test('byte helpers', t => {
     t.same(util.i16(-2), [254, 255]);
     t.same(util.i16(70000), [255, 127], 'clamped');

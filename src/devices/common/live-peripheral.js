@@ -39,6 +39,9 @@ class LivePeripheral extends ArduinoPeripheral {
         super(runtime, deviceId, originalDeviceId, pnpidList, serialConfig, diveceOpt);
         this._client = null;
         this._info = null;
+        // 'paired': this laptop is on the board's trusted list (added by cable, or proved over Bluetooth);
+        // 'refused': the board did not accept this laptop over Bluetooth; null: firmware without pairing, or Wi-Fi.
+        this.pairing = null;
         this._pingTimer = null;
         this._lastPong = 0;
         this._generation = 0;
@@ -56,6 +59,7 @@ class LivePeripheral extends ArduinoPeripheral {
     }
 
     _onConnect () {
+        this.pairing = null; // a new link: whether this laptop is trusted is found out again at HELLO
         super._onConnect();
         // ESP boards: a board that was left running is restarted so the handshake starts from a clean boot.
         if (this.resetOnConnect && this._serialport && this._serialport.resetEsp) this._serialport.resetEsp();
@@ -131,17 +135,22 @@ class LivePeripheral extends ArduinoPeripheral {
     // AUTH_NONCE with an empty frame: nothing to do. Wi-Fi has its own key.
     async _pair () {
         const link = this._serialport && this._serialport.link;
+        this.pairing = null;
         if (link && link.isWifi) return true;
         const nonce = await this._client.send(OPCODES.AUTH_NONCE, [], {timeout: 2000}).catch(() => null);
         if (!nonce || nonce.length < 16) return true;
         if (!link || !link.isBle) {
-            await this._client.send(OPCODES.KEY_ADD, Array.from(unhex(boardKey())), {timeout: 2000})
+            const added = await this._client.send(OPCODES.KEY_ADD, Array.from(unhex(boardKey())), {timeout: 2000})
                 .catch(() => null);
+            if (added && added[0] === 1) this.pairing = 'paired';
             return true;
         }
-        const proof = await answerChallenge(nonce.slice(0, 16));
-        const ok = await this._client.send(OPCODES.AUTH, Array.from(proof), {timeout: 2000}).catch(() => null);
-        return !!(ok && ok[0] === 1);
+        // No storage for the key (site data blocked): this laptop cannot prove anything, so it is not paired.
+        const proof = await answerChallenge(nonce.slice(0, 16)).catch(() => null);
+        const ok = proof && await this._client.send(OPCODES.AUTH, Array.from(proof), {timeout: 2000})
+            .catch(() => null);
+        this.pairing = ok && ok[0] === 1 ? 'paired' : 'refused';
+        return this.pairing === 'paired';
     }
 
     // The board runs an uploaded program (no HELLO over USB, or only the update service over Bluetooth): stay
@@ -160,12 +169,18 @@ class LivePeripheral extends ArduinoPeripheral {
     /**
      * Get the board ready for Run: (re)check with HELLO that it runs the live firmware.
      * @return {Promise} resolves when live commands work. Rejects with error.code: 'NO_LIVE' (the board runs an
-     * uploaded program, by cable or over Bluetooth), 'LOST' (the app already showed why: not paired, wrong
+     * uploaded program, by cable or over Bluetooth), 'NOT_PAIRED' (refused over Bluetooth: this laptop never
+     * connected by cable), 'LOST' (error.message says why: wrong
      * firmware, link gone), 'TIMEOUT'.
      */
     startLive () {
         if (this.isReady()) return Promise.resolve();
-        if (!this.isConnected()) return Promise.reject(Object.assign(new Error('Not connected.'), {code: 'LOST'}));
+        // The board may have refused this laptop (and the link closed) before anyone asked.
+        if (!this.isConnected()) {
+            return Promise.reject(this.pairing === 'refused' ?
+                Object.assign(new Error('This laptop is not paired with this board.'), {code: 'NOT_PAIRED'}) :
+                Object.assign(new Error('Not connected.'), {code: 'LOST'}));
+        }
         const rt = this._runtime;
         const C = rt.constructor;
         return new Promise((resolve, reject) => {
@@ -180,7 +195,13 @@ class LivePeripheral extends ArduinoPeripheral {
             };
             on.ready = () => finish(null);
             on.missing = () => finish('NO_LIVE', 'The board runs an uploaded program.');
-            on.lost = () => finish('LOST', 'The live connection did not start.');
+            on.lost = data => {
+                if (this.pairing === 'refused') finish('NOT_PAIRED', 'This laptop is not paired with this board.');
+                else {
+                    finish('LOST', (data && typeof data.message === 'string' && data.message) ||
+                        'The live connection did not start.');
+                }
+            };
             // HELLO gives up after ~7 s; past that something else is wrong (a board that never answers at all).
             on.timer = window.setTimeout(() => finish('TIMEOUT',
                 'The board did not answer. Check that it is switched on and connected, then press Run again.'), 15000);

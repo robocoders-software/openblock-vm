@@ -1953,7 +1953,8 @@ class Runtime extends EventEmitter {
     /**
      * What the connected board said about itself, for the status panel.
      * @param {string} deviceId - the id of the device.
-     * @return {?object} {live, transport, firmware} (firmware: the HELLO reply or null), or null without a peripheral.
+     * @return {?object} {live, transport, firmware, paired} (firmware: the HELLO reply or null; paired: the board
+     * trusts this laptop), or null without a peripheral.
      */
     getPeripheralInfo (deviceId) {
         const peripheral = this.peripheralExtensions[this.analysisRealDeviceId(deviceId)];
@@ -1962,7 +1963,8 @@ class Runtime extends EventEmitter {
         return {
             live: !!(peripheral.isReady && peripheral.isReady()),
             transport: link && link.isBle ? 'bluetooth' : (link && link.isWifi ? 'wifi' : 'usb'),
-            firmware: peripheral.firmwareInfo || null
+            firmware: peripheral.firmwareInfo || null,
+            paired: peripheral.pairing === 'paired'
         };
     }
 
