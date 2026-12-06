@@ -2,7 +2,7 @@ const Buffer = require('buffer').Buffer;
 require('./serial-fallback'); // decides navigator.serial (polyfill, or hidden in the desktop app) before any use
 const Serialport = require('./serialport');
 const WebSerialLink = require('./web-serial-link');
-const {BleSerialLink, NUS_SERVICE, NORDIC_SERVICE} = require('./ble-serial-link');
+const {BleSerialLink, NUS_SERVICE, NORDIC_SERVICE, OTA_SERVICE} = require('./ble-serial-link');
 const {WebSocketLink, canUseWifiLink, wifiKeys, rememberWifiKey} = require('./websocket-link');
 
 // Id of the "pick any USB board" entry shown in the connection dialog.
@@ -179,9 +179,9 @@ class BrowserSerial {
         // Match the board by its service or by its name: the 128-bit service id and the name sit in different
         // advertising packets, and some scanners only report one of them.
         navigator.bluetooth.requestDevice({
-            filters: [{services: [NUS_SERVICE]}, {namePrefix: 'OpenBlock'}],
+            filters: [{services: [NUS_SERVICE]}, {namePrefix: 'RoboCoders'}],
             // + the update service of the ESP32 live firmware, so "Install live firmware" can reuse this board.
-            optionalServices: [NUS_SERVICE, NORDIC_SERVICE, '6f5e0001-6f5e-4b8a-9c3d-0b10ec4ab1e0']
+            optionalServices: [NUS_SERVICE, NORDIC_SERVICE, OTA_SERVICE]
         })
             .then(device => {
                 this.port = null;
@@ -303,10 +303,12 @@ class BrowserSerial {
         if (this.port && event.target === this.port) this.handleDisconnectError();
     }
 
-    handleDisconnectError () {
+    // quiet: the board went away on purpose (it restarted after a Bluetooth upload), so no "lost connection" alert.
+    handleDisconnectError (quiet = false) {
         if (!this._connected) return;
         this.disconnect();
         if (this._resetCallback) this._resetCallback();
+        if (quiet === true) return;
         this._runtime.emit(this._runtime.constructor.PERIPHERAL_CONNECTION_LOST_ERROR, {
             message: 'Scratch lost connection to',
             deviceId: this._deviceId

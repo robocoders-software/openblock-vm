@@ -256,12 +256,13 @@ class VirtualMachine extends EventEmitter {
 
     /**
      * Clear out current running project data.
+     * @param {boolean} keepBoard - keep the selected board and its connection (the next project uses the same one).
      */
-    clear () {
+    clear (keepBoard = false) {
         this.runtime.dispose();
         this.editingTarget = null;
         this.emitTargetsUpdate(false /* Don't emit project change */);
-        this.extensionManager.clearDevice();
+        this.extensionManager.clearDevice(keepBoard);
     }
 
     /**
@@ -610,8 +611,12 @@ class VirtualMachine extends EventEmitter {
      * @returns {Promise} Promise that resolves after the project has loaded
      */
     deserializeProject (projectJSON, zip) {
-        // Clear the current runtime
-        this.clear();
+        // Clear the current runtime. A project for the board that is connected right now keeps that connection:
+        // opening a file must not make the student connect again.
+        const saved = projectJSON && projectJSON.device;
+        const projectBoard = saved && typeof saved === 'object' ? saved.deviceId : saved;
+        const current = this.runtime.getDevice().deviceId;
+        this.clear(!!projectBoard && projectBoard === current && this.runtime.getPeripheralIsConnected(current));
 
         if (typeof performance !== 'undefined') {
             performance.mark('scratch-vm-deserialize-start');

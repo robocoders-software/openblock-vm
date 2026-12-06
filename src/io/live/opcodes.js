@@ -9,6 +9,10 @@ const OPCODES = {
     RESET: 0x0003, // all pins back to inputs, servos detached
     MILLIS: 0x0006, // -> ms u32 since the board started
     MICROS: 0x0007, // -> us u32
+    // Pairing (ESP32): a laptop plugged in by cable is trusted; over Bluetooth it proves it with HMAC-SHA256(key, nonce).
+    AUTH_NONCE: 0x0008, // -> nonce u8 x16 (empty reply: firmware without pairing)
+    AUTH: 0x0009, // hmac u8 x32 -> ok u8 (Bluetooth commands other than HELLO/PING/AUTH* wait for ok)
+    KEY_ADD: 0x000A, // key u8 x16 -> stored u8 (refused unless it came over USB)
     WIFI_SET: 0x0004, // ssid len u8 + bytes, password len u8 + bytes -> joined u8, ip u8 x4 (stored in flash; waits up to 10 s)
     WIFI_STATUS: 0x0005, // -> joined u8, ip u8 x4 (the WebSocket server listens on port 81)
 

@@ -1715,7 +1715,8 @@ class Runtime extends EventEmitter {
                 }
                 // If the block info doesn't include a `programMode` property, always include it
                 let blockFilterIncludesProgramMode = true;
-                if (block.info.programMode) {
+                // A board's palette is the same for Run and Upload (blocks without a live version get greyed).
+                if (block.info.programMode && !this._device.deviceId) {
                     blockFilterIncludesProgramMode = block.info.programMode.includes(
                         this.isRealtimeMode() ? ProgramModeType.REALTIME : ProgramModeType.UPLOAD
                     );
@@ -1775,13 +1776,11 @@ class Runtime extends EventEmitter {
 
         if (this._device.deviceId === null) {
             return this.generateXMLfromBlockInfo(target, this._blockInfo);
-        } else if (this.isRealtimeMode()) {
-            // Block extensions (DHT, LCD, ...) stay listed in live mode: their live.js runs them, and the GUI greys
-            // out the blocks a board cannot run live.
-            return this.generateXMLfromBlockInfo(target, this._deviceBlockInfo.concat(this._blockInfo))
-                .concat(_loadedDeviceExtensionsInfo);
         }
-        return this.generateXMLfromBlockInfo(target, this._deviceBlockInfo).concat(_loadedDeviceExtensionsInfo);
+        // With a board the palette does not change between Run and Upload: block extensions (DHT, LCD, ...) run
+        // live through their live.js and upload through their generators; the GUI greys what cannot run live.
+        return this.generateXMLfromBlockInfo(target, this._deviceBlockInfo.concat(this._blockInfo))
+            .concat(_loadedDeviceExtensionsInfo);
     }
 
     /**
@@ -2665,6 +2664,7 @@ class Runtime extends EventEmitter {
      */
     clearDevice () {
         this._device = {deviceId: null, type: null, pnpIdList: []};
+        this.setRealtimeMode(true); // without a board, blocks always run in the browser (Scratch)
     }
 
     /**
@@ -2799,6 +2799,18 @@ class Runtime extends EventEmitter {
      * Set whether the current program mode is realtime mode.
      * @param {string} sta state of current program mode to set.
      */
+    /**
+     * Make the board ready for Run: check (HELLO) that it runs the live firmware.
+     * @param {string} deviceId - the device id.
+     * @return {Promise} resolves when live commands work; rejects when the board runs an uploaded program instead.
+     */
+    startLive (deviceId) {
+        const peripheral = this.peripheralExtensions[deviceId];
+        if (peripheral && peripheral.startLive) return peripheral.startLive();
+        this.setRealtimeMode(true);
+        return Promise.resolve();
+    }
+
     setRealtimeMode (sta) {
         if (this._isRealtimeMode !== sta){
             this._isRealtimeMode = sta;

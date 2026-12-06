@@ -91,6 +91,7 @@ const friendlyError = e => {
 };
 
 const PREBUILT_BLINK = require('./prebuilt-blink');
+const {boardKey, answerChallenge} = require('./board-key');
 const staticUrl = require('./static-url');
 require('./serial-fallback');
 const adminMode = require('./admin');
@@ -1201,12 +1202,16 @@ const OB_DATA = '6f5e0003-6f5e-4b8a-9c3d-0b10ec4ab1e0';
 const BLE_CHUNK = 200;
 
 const requestBleDevice = () => navigator.bluetooth.requestDevice({
-    // Programs with the update service advertise "OpenBlock ESP32", the live firmware "OpenBlock Live".
-    filters: [{namePrefix: 'OpenBlock ESP32'}, {namePrefix: 'OpenBlock Live'}],
+    // Programs with the update service advertise "RoboCoders ESP32", the live firmware "RoboCoders Live".
+    filters: [{namePrefix: 'RoboCoders ESP32'}, {namePrefix: 'RoboCoders Live'}],
     optionalServices: [OB_SVC]
 });
 
 // The BluetoothDevice of a board connected in Live mode over Bluetooth (handed over as the "port"), else null.
+// Tells the progress window what this upload is, for its heading: what ('program' or 'live') and how it goes
+// ('cable', 'bluetooth' or 'wifi'). Sent as an extra stage, 'job', which the step wire does not draw.
+const announce = (cb, what, via) => cb.stage && cb.stage('job', what, via);
+const CABLE_NOTE = 'This board needs the USB cable for Upload (Run works without it). Plug it in.';
 const bleDeviceOf = port => (port && port.gatt && port) || null;
 
 // Send the compiled app over the BLE update service built by compile-server bleWrap (also in the ESP32 live firmware).
@@ -1225,11 +1230,15 @@ const uploadBle = async (device, bin, key, log, st = NO_STAGES) => {
     const reply = () => new Promise((resolve, reject) => {
         const onChange = e => {
             ctrl.removeEventListener('characteristicvaluechanged', onChange);
-            if (e.target.value.getUint8(0) === 0) resolve(new Uint8Array(e.target.value.buffer));
-            else {
-                reject(new Error('The board rejected the update (wrong update password, program too big, a ' +
-                'damaged transfer, or a memory layout from before wireless updates: then install the live firmware ' +
-                'once over USB). Your old program is still running.'));
+            const code = e.target.value.getUint8(0);
+            if (code === 0) resolve(new Uint8Array(e.target.value.buffer));
+            else if (code === 2) {
+                reject(new Error('This laptop is not paired with this board yet. Connect the board with the cable ' +
+                    'once (Upload or Run), then Bluetooth works from this laptop.'));
+            } else {
+                reject(new Error('The board rejected the update (program too big, a damaged transfer, or a memory ' +
+                    'layout from before wireless updates: then connect it with the cable once). Your old program ' +
+                    'is still running.'));
             }
         };
         ctrl.addEventListener('characteristicvaluechanged', onChange);
@@ -1241,11 +1250,13 @@ const uploadBle = async (device, bin, key, log, st = NO_STAGES) => {
     const n = bytes.length;
     let done = reply();
     await ctrl.writeValueWithResponse(Uint8Array.from([3])); // ask for a one-time nonce
-    const nonce = String.fromCharCode(...(await done).slice(1, 17));
-    // Begin: size, md5 of the image, md5(key + nonce) (ignored by a board without a password).
+    const nonce = (await done).slice(1, 17);
+    // Begin: size, md5 of the image, HMAC-SHA256(this laptop's key, nonce): the board checks it against the laptops
+    // that were plugged into it (boards from before pairing ignore it).
+    const proof = await answerChallenge(nonce);
     done = reply();
     await ctrl.writeValueWithResponse(Uint8Array.from([1, n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255,
-        ...ascii(md5(bytes)), ...ascii(md5((key || '') + nonce))]));
+        ...ascii(md5(bytes)), ...proof]));
     await done;
     for (let off = 0; off < n; off += BLE_CHUNK) {
         await data.writeValueWithoutResponse(bytes.slice(off, off + BLE_CHUNK)); // eslint-disable-line no-await-in-loop
@@ -1274,7 +1285,21 @@ const uploadBle = async (device, bin, key, log, st = NO_STAGES) => {
 let lastCode = null;
 const lastUploadCode = () => lastCode;
 
+// Closing or reloading the page while a board is being written leaves it without a working program (only a cable
+// install brings it back), so the browser asks first for as long as an upload runs. Returns the release function.
+const holdPage = () => {
+    if (typeof window === 'undefined' || !window.addEventListener) return () => {};
+    const ask = e => {
+        e.preventDefault();
+        e.returnValue = '';
+        return '';
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+};
+
 const webUpload = async (code, opt, cb, given = null) => {
+    const release = holdPage();
     const liveBle = bleDeviceOf(given);
     const selectedPort = liveBle ? null : given;
     lastCode = code;
@@ -1291,14 +1316,18 @@ const webUpload = async (code, opt, cb, given = null) => {
         const isEsp32 = kind === 'esp32' || kind === 'esp32s3' || kind === 'esp8266';
         if (kind === 'esp8266' && wifi.mode === 'ble') wifi.mode = 'usb';
         if (kind === 'esp8266' && wifi.embed === 'ble') wifi.embed = 'wifi';
-        // Uploading over Wi-Fi/Bluetooth must keep that update service in the new build.
+        // ESP32 / ESP32-S3: every program carries the Bluetooth update service, over the cable too, so after its first
+        // setup the board never needs the cable again. ESP8266 (no Bluetooth): Wi-Fi only, as configured.
         let embed = isEsp32 ? wifi.embed : 'none';
-        if (isEsp32 && (wifi.mode === 'wifi' || wifi.mode === 'ble')) embed = wifi.mode;
+        if (kind === 'esp32' || kind === 'esp32s3') embed = 'ble';
+        if (isEsp32 && wifi.mode === 'wifi') embed = 'wifi';
         let ota = null;
         if (embed === 'wifi' && wifi.ssid) ota = {type: 'wifi', ssid: wifi.ssid, pass: wifi.pass, key: wifi.key || ''};
-        if (embed === 'ble') ota = {type: 'ble', key: wifi.key || ''};
+        // The program trusts this laptop (its key), also when it goes on by cable: Bluetooth keeps working from here.
+        if (embed === 'ble') ota = {type: 'ble', key: boardKey()};
         route = {avr2: 'avr', esp32: 'esp', esp32s3: 'esp', esp8266: 'esp'}[kind] || kind;
         if (isEsp32 && (wifi.mode === 'wifi' || wifi.mode === 'ble')) route = wifi.mode;
+        announce(cb, 'program', {ble: 'bluetooth', wifi: 'wifi'}[route] || 'cable');
 
         // 1. Generate code
         st.begin('generate', 'Checking your program');
@@ -1322,8 +1351,11 @@ const webUpload = async (code, opt, cb, given = null) => {
             return files;
         };
         // A picker must open from the click, before the build, so step 3 shows a note until the build is done.
+        // Only the ESP32 family takes a program over Bluetooth; others connected that way (Pico W, R4) use the cable.
+        const needsCable = (!!liveBle || wifi.mode === 'ble') && kind !== 'esp32' && kind !== 'esp32s3';
+        if (needsCable) cb.stdout(`${CABLE_NOTE}\n`);
         const choose = (message, pick) => {
-            st.note('connect', message);
+            st.note('connect', needsCable ? `${CABLE_NOTE} ${message}` : message);
             return pick();
         };
         const chosen = () => st.note('connect', 'Board chosen. Connecting after the build.');
@@ -1396,6 +1428,7 @@ const webUpload = async (code, opt, cb, given = null) => {
     } finally {
         if (cb.abortable) cb.abortable(false);
         if (active === ctl) active = null;
+        release();
     }
 };
 
@@ -1440,6 +1473,7 @@ const firmwareStatus = async opt => {
 
 // Flash the prebuilt realtime firmware (boards that declare opt.firmware: AVR and ESP).
 const webUploadFirmware = async (opt, cb, selected = null) => {
+    const release = holdPage();
     const st = makeStages(cb);
     const kind = opt.webUpload.kind;
     // ESP32 / ESP32-S3 over Bluetooth: when Live mode is connected that way, or Bluetooth is the upload method.
@@ -1447,10 +1481,15 @@ const webUploadFirmware = async (opt, cb, selected = null) => {
     const ble = (kind === 'esp32' || kind === 'esp32s3') &&
         (!!bleDeviceOf(selected) || getWifiSettings().mode === 'ble');
     const selectedPort = bleDeviceOf(selected) ? null : selected;
+    if (!ble && (bleDeviceOf(selected) || getWifiSettings().mode === 'ble')) {
+        cb.stdout(`${CABLE_NOTE}\n`);
+        st.note('connect', CABLE_NOTE);
+    }
     try {
         // Must be first: requestDevice needs the click's user activation.
         const bleDevice = ble ? bleDeviceOf(selected) || await requestBleDevice() : null;
         await sleep(300);
+        announce(cb, 'live', ble ? 'bluetooth' : 'cable');
         const esp = !!ESP_LAYOUT[kind];
         const other = ['uf2', 'dfu', 'samba', 'k210', 'microbit'].includes(kind);
         if (!opt.firmware || !(esp || kind.indexOf('avr') === 0 || other)) {
@@ -1507,6 +1546,8 @@ const webUploadFirmware = async (opt, cb, selected = null) => {
         const route = ble ? 'ble' : ESP_LAYOUT[k] ? 'esp' :
             (['uf2', 'dfu', 'samba', 'microbit', 'k210'].includes(k) ? k : 'avr');
         cb.error(friendlyError(e), recoveryFor(route, st.current));
+    } finally {
+        release();
     }
 };
 

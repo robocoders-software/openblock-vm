@@ -8,6 +8,7 @@ const log = require('../util/log');
 const maybeFormatMessage = require('../util/maybe-format-message');
 
 const BlockType = require('./block-type');
+const liveSharedBlocks = require('../devices/common/live-shared-blocks');
 
 // Local resources server address
 const staticUrl = require('../io/static-url');
@@ -414,8 +415,16 @@ class ExtensionManager {
 
     /**
      * Clear curent device
+     * @param {boolean} keepBoard - keep the board and its connection, clear only the project's monitors and
+     *     extensions (another project for the same board is being opened).
      */
-    clearDevice () {
+    clearDevice (keepBoard = false) {
+        if (keepBoard) {
+            this.runtime.clearMonitor();
+            this.clearExtensions();
+            this.clearDeviceExtension();
+            return;
+        }
         if (this.runtime.getDevice().deviceId) {
             this.runtime.disconnectPeripheral(this.runtime.getDevice().deviceId);
 
@@ -846,13 +855,15 @@ class ExtensionManager {
 
                 // avoid promise latency if we can call direct
                 const serviceObject = dispatch.services[serviceName];
-                if (!serviceObject[funcName]) {
+                // Boards share the live (Run) version of their Serial and Data blocks.
+                const fn = serviceObject[funcName] || liveSharedBlocks[funcName];
+                if (!fn) {
                     // The function might show up later as a dynamic property of the service object
                     log.warn(`Could not find extension block function called ${funcName}`);
                     return () => { };
                 }
                 return (args, util, realBlockInfo) =>
-                    serviceObject[funcName](args, util, realBlockInfo);
+                    fn.call(serviceObject, args, util, realBlockInfo);
             })();
 
             blockInfo.func = (args, util) => {

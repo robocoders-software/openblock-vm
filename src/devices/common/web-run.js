@@ -2,7 +2,8 @@ const {webUpload, webUploadFirmware, canWebUpload, abortWebUpload} = require('..
 
 // The flasher may still be releasing the port; retry before telling the user the connection is gone.
 const reopen = async (link, onLinkLost) => {
-    for (let i = 0; i < 4; i++) {
+    // A board updated over Bluetooth restarts first: give it a few seconds to advertise again.
+    for (let i = 0; i < (link.isBle ? 10 : 4); i++) {
         try {
             await link.open(); // eslint-disable-line no-await-in-loop
             return;
@@ -21,13 +22,22 @@ const reopen = async (link, onLinkLost) => {
  * @param {?object} port - a SerialPort already chosen in the connection dialog, or null.
  * @param {Function} run - (callbacks, port) => Promise
  * @param {Function} isCurrent - whether the link is still the peripheral's link (not replaced meanwhile).
- * @param {?Function} onLinkLost - called when the live link cannot be reopened after the upload.
+ * @param {?Function} onLinkLost - (quiet) called when the live link cannot be reopened after the upload; quiet for
+ *     Bluetooth, where the board restarting is expected.
  */
 const runWebUpload = async (runtime, link, port, run, isCurrent = () => true, onLinkLost = null) => {
     const rt = runtime.constructor;
     if (link) await link.close();
+    // A board updated over Bluetooth restarts into its new program, which has no live link: tell the user, no alert.
+    const lost = () => {
+        if (link.isBle) {
+            runtime.emit(rt.PERIPHERAL_UPLOAD_STDOUT, {message: 'The board restarted with the new program, so ' +
+                'Bluetooth disconnected. Connect again when you want to use Run.\n'});
+        }
+        if (onLinkLost) onLinkLost(!!link.isBle);
+    };
     const done = emit => () => {
-        if (link && isCurrent()) reopen(link, onLinkLost);
+        if (link && isCurrent()) reopen(link, lost);
         emit();
     };
     run({

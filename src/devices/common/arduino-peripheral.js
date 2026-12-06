@@ -71,6 +71,8 @@ class ArduinoPeripheral{
      * @param {string} code - the code want to upload.
      */
     upload (code) {
+        // The program replaces the live firmware: from now on the board runs it, and its serial output is the console.
+        this._runtime.setRealtimeMode(false);
         if (this._useWebUpload()) {
             // No Link app: compile on a service and flash from the browser (the live link releases the port first).
             this._webRun((cb, port) => webUpload(code, this._uploadOpt(), cb, port));
@@ -98,7 +100,7 @@ class ArduinoPeripheral{
         // A Bluetooth live link has no SerialPort; it hands over its BluetoothDevice so a wireless update can reuse it.
         const port = link ? (transport.port || link.device || null) : null;
         return runWebUpload(this._runtime, link, port, run, () => this._serialport === transport,
-            () => transport && transport.handleDisconnectError());
+            quiet => transport && transport.handleDisconnectError(quiet));
     }
 
     /**

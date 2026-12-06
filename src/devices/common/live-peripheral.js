@@ -5,6 +5,7 @@ const ArduinoPeripheral = require('./arduino-peripheral');
 const Base64Util = require('../../util/base64-util');
 const {CommandClient} = require('../../io/live/command-client');
 const {OPCODES, FEATURES, PROTOCOL_VERSION, featureOf} = require('../../io/live/opcodes');
+const {boardKey, answerChallenge, unhex} = require('../../io/board-key');
 
 const NoLiveFirmware = formatMessage({
     id: 'livePeripheral.connection.noFirmware',
@@ -16,6 +17,12 @@ const WrongProtocol = formatMessage({
     id: 'livePeripheral.connection.wrongProtocol',
     default: 'The board runs another version of the live protocol. Update its firmware in the connect dialog.',
     description: 'label for a board whose live firmware does not match this app'
+});
+
+const NotPaired = formatMessage({
+    id: 'livePeripheral.connection.notPaired',
+    default: 'This laptop is not paired with this board yet. Connect it with the cable once, then Bluetooth works.',
+    description: 'label for a board that refuses a laptop it was never plugged into'
 });
 
 const PingInterval = 1000;
@@ -52,7 +59,7 @@ class LivePeripheral extends ArduinoPeripheral {
         super._onConnect();
         // ESP boards: a board that was left running is restarted so the handshake starts from a clean boot.
         if (this.resetOnConnect && this._serialport && this._serialport.resetEsp) this._serialport.resetEsp();
-        // A board reached over Bluetooth or Wi-Fi only makes sense in live mode (Upload needs the USB cable).
+        // A board reached over Bluetooth or Wi-Fi starts in live mode (one running a program finds out at HELLO).
         const link = this._serialport && this._serialport.link;
         if (link && (link.isBle || link.isWifi) && !this._runtime.isRealtimeMode()) this._runtime.setRealtimeMode(true);
     }
@@ -72,6 +79,12 @@ class LivePeripheral extends ArduinoPeripheral {
         this._client = new CommandClient(bytes => this.send(bytes));
         this._client.on(OPCODES.EVENT_PIN, payload => this._dispatchWatch('pin', payload[0], payload[1]));
         this._client.on(OPCODES.EVENT_TOUCH, payload => this._dispatchWatch('touch', payload[0], payload[1]));
+        // A Bluetooth board that runs an uploaded program has no live link to say HELLO on.
+        const link = this._serialport && this._serialport.link;
+        if (link && link.program) {
+            this._noLive();
+            return;
+        }
         // The board may still be booting (a USB connection resets it): try HELLO until the ready time is used up.
         const deadline = Date.now() + 6500;
         const attempt = () => {
@@ -83,24 +96,112 @@ class LivePeripheral extends ArduinoPeripheral {
                     return;
                 }
                 this._info = info;
-                this._missing = {};
-                this._sendWatches();
-                this._probeChunk(generation);
-                this._isLive = true;
-                this._serialport.handleRealtimeConnectSucess();
-                this._lastPong = Date.now();
-                this._pingTimer = window.setInterval(() => this._ping(generation), PingInterval);
+                return this._pair().then(paired => {
+                    if (generation !== this._generation) return;
+                    if (!paired) {
+                        // Say why, then let go of the board: a half-open link that takes no commands helps nobody.
+                        this._stopHeartbeat();
+                        this._serialport.handleRealtimeDisconnectError(NotPaired);
+                        this.disconnect();
+                        return;
+                    }
+                    this._missing = {};
+                    this._sendWatches();
+                    this._probeChunk(generation);
+                    this._isLive = true;
+                    this._serialport.handleRealtimeConnectSucess();
+                    this._lastPong = Date.now();
+                    this._pingTimer = window.setInterval(() => this._ping(generation), PingInterval);
+                });
             })
                 .catch(() => {
                     if (generation !== this._generation) return;
                     if (Date.now() < deadline) {
                         attempt();
                     } else {
-                        this._serialport.handleRealtimeDisconnectError(NoLiveFirmware);
+                        this._noLive();
                     }
                 });
         };
         attempt();
+    }
+
+    // Pairing. Over USB (someone holds the board) this laptop's key joins the board's trusted list; over Bluetooth
+    // the board wants proof, HMAC-SHA256(key, nonce), before it takes commands. Firmware from before pairing answers
+    // AUTH_NONCE with an empty frame: nothing to do. Wi-Fi has its own key.
+    async _pair () {
+        const link = this._serialport && this._serialport.link;
+        if (link && link.isWifi) return true;
+        const nonce = await this._client.send(OPCODES.AUTH_NONCE, [], {timeout: 2000}).catch(() => null);
+        if (!nonce || nonce.length < 16) return true;
+        if (!link || !link.isBle) {
+            await this._client.send(OPCODES.KEY_ADD, Array.from(unhex(boardKey())), {timeout: 2000})
+                .catch(() => null);
+            return true;
+        }
+        const proof = await answerChallenge(nonce.slice(0, 16));
+        const ok = await this._client.send(OPCODES.AUTH, Array.from(proof), {timeout: 2000}).catch(() => null);
+        return !!(ok && ok[0] === 1);
+    }
+
+    // The board runs an uploaded program (no HELLO over USB, or only the update service over Bluetooth): stay
+    // connected and tell the GUI, which offers to install the live firmware when Run is pressed (by cable or over
+    // Bluetooth). A Bluetooth live link that stops answering, or Wi-Fi, has nothing else to talk to: an error.
+    _noLive () {
+        const link = this._serialport && this._serialport.link;
+        if (link && (link.isWifi || (link.isBle && !link.program))) {
+            this._serialport.handleRealtimeDisconnectError(NoLiveFirmware);
+            return;
+        }
+        this._runtime.setRealtimeMode(false);
+        this._runtime.emit('PERIPHERAL_LIVE_UNAVAILABLE', {deviceId: this._deviceId});
+    }
+
+    /**
+     * Get the board ready for Run: (re)check with HELLO that it runs the live firmware.
+     * @return {Promise} resolves when live commands work. Rejects with error.code: 'NO_LIVE' (the board runs an
+     * uploaded program, by cable or over Bluetooth), 'LOST' (the app already showed why: not paired, wrong
+     * firmware, link gone), 'TIMEOUT'.
+     */
+    startLive () {
+        if (this.isReady()) return Promise.resolve();
+        if (!this.isConnected()) return Promise.reject(Object.assign(new Error('Not connected.'), {code: 'LOST'}));
+        const rt = this._runtime;
+        const C = rt.constructor;
+        return new Promise((resolve, reject) => {
+            const on = {};
+            const finish = (code, message) => {
+                window.clearTimeout(on.timer);
+                rt.removeListener(C.PERIPHERAL_REALTIME_CONNECT_SUCCESS, on.ready);
+                rt.removeListener('PERIPHERAL_LIVE_UNAVAILABLE', on.missing);
+                rt.removeListener(C.PERIPHERAL_REALTIME_CONNECTION_LOST_ERROR, on.lost);
+                if (code) reject(Object.assign(new Error(message), {code}));
+                else resolve();
+            };
+            on.ready = () => finish(null);
+            on.missing = () => finish('NO_LIVE', 'The board runs an uploaded program.');
+            on.lost = () => finish('LOST', 'The live connection did not start.');
+            // HELLO gives up after ~7 s; past that something else is wrong (a board that never answers at all).
+            on.timer = window.setTimeout(() => finish('TIMEOUT',
+                'The board did not answer. Check that it is switched on and connected, then press Run again.'), 15000);
+            rt.on(C.PERIPHERAL_REALTIME_CONNECT_SUCCESS, on.ready);
+            rt.on('PERIPHERAL_LIVE_UNAVAILABLE', on.missing);
+            rt.on(C.PERIPHERAL_REALTIME_CONNECTION_LOST_ERROR, on.lost);
+            if (rt.isRealtimeMode()) this._startHeartbeat();
+            else rt.setRealtimeMode(true); // starts the heartbeat (HELLO)
+        });
+    }
+
+    // While the board runs live, text sent from the console is for the program's "serial read" blocks: the board's
+    // own serial port carries the live commands.
+    write (data) {
+        if (this._runtime.isRealtimeMode() && this._isLive) {
+            if (!this._runtime.liveSerialInput) this._runtime.liveSerialInput = [];
+            const queue = this._runtime.liveSerialInput;
+            Buffer.from(data).forEach(b => queue.push(b));
+            return;
+        }
+        super.write(data);
     }
 
     _ping (generation) {
