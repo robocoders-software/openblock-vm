@@ -2497,6 +2497,8 @@ class Runtime extends EventEmitter {
             this.targets[i].onGreenFlag();
         }
         this.startHats('event_whenflagclicked');
+        ['event_whenarduinobegin', 'event_whenmicropythonbegin', 'event_whenmicrobitbegin']
+            .forEach(hat => this.startHats(hat));
     }
 
     /**

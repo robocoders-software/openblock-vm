@@ -1201,16 +1201,23 @@ const OB_DATA = '6f5e0003-6f5e-4b8a-9c3d-0b10ec4ab1e0';
 const BLE_CHUNK = 200;
 
 const requestBleDevice = () => navigator.bluetooth.requestDevice({
-    filters: [{namePrefix: 'OpenBlock ESP32'}],
+    // Programs with the update service advertise "OpenBlock ESP32", the live firmware "OpenBlock Live".
+    filters: [{namePrefix: 'OpenBlock ESP32'}, {namePrefix: 'OpenBlock Live'}],
     optionalServices: [OB_SVC]
 });
 
-// Send the compiled app over the BLE update service built by compile-server bleWrap.
+// The BluetoothDevice of a board connected in Live mode over Bluetooth (handed over as the "port"), else null.
+const bleDeviceOf = port => (port && port.gatt && port) || null;
+
+// Send the compiled app over the BLE update service built by compile-server bleWrap (also in the ESP32 live firmware).
 const uploadBle = async (device, bin, key, log, st = NO_STAGES) => {
     st.begin('connect', 'Connecting over Bluetooth');
     log('Connecting over Bluetooth...\n');
     const server = await device.gatt.connect();
-    const service = await server.getPrimaryService(OB_SVC);
+    const service = await server.getPrimaryService(OB_SVC).catch(() => {
+        throw new Error('This board has no Bluetooth update service: it runs an older live firmware or a program ' +
+            'built without it. Install the live firmware once over USB, then updates work over Bluetooth.');
+    });
     const ctrl = await service.getCharacteristic(OB_CTRL);
     const data = await service.getCharacteristic(OB_DATA);
     await ctrl.startNotifications();
@@ -1220,8 +1227,9 @@ const uploadBle = async (device, bin, key, log, st = NO_STAGES) => {
             ctrl.removeEventListener('characteristicvaluechanged', onChange);
             if (e.target.value.getUint8(0) === 0) resolve(new Uint8Array(e.target.value.buffer));
             else {
-                reject(new Error('The board rejected the update (wrong update password, program too big, or a ' +
-                'damaged transfer). Your old program is still running.'));
+                reject(new Error('The board rejected the update (wrong update password, program too big, a ' +
+                'damaged transfer, or a memory layout from before wireless updates: then install the live firmware ' +
+                'once over USB). Your old program is still running.'));
             }
         };
         ctrl.addEventListener('characteristicvaluechanged', onChange);
@@ -1266,7 +1274,9 @@ const uploadBle = async (device, bin, key, log, st = NO_STAGES) => {
 let lastCode = null;
 const lastUploadCode = () => lastCode;
 
-const webUpload = async (code, opt, cb, selectedPort = null) => {
+const webUpload = async (code, opt, cb, given = null) => {
+    const liveBle = bleDeviceOf(given);
+    const selectedPort = liveBle ? null : given;
     lastCode = code;
     active = {aborted: false, ac: new AbortController()};
     const ctl = active;
@@ -1326,7 +1336,7 @@ const webUpload = async (code, opt, cb, selectedPort = null) => {
             result = await uploadWifi(wfiles['code.ino.bin'], wifi.ip, wifi.key, cb.stdout, st);
         } else if (isEsp32 && wifi.mode === 'ble') {
             // Must be first: requestDevice needs the click's user activation.
-            const device = await choose('Pick your board in the Bluetooth popup', requestBleDevice);
+            const device = liveBle || await choose('Pick your board in the Bluetooth popup', requestBleDevice);
             chosen();
             const bfiles = await prepare(ota);
             result = await uploadBle(device, bfiles['code.ino.bin'], wifi.key, cb.stdout, st);
@@ -1429,11 +1439,18 @@ const firmwareStatus = async opt => {
 };
 
 // Flash the prebuilt realtime firmware (boards that declare opt.firmware: AVR and ESP).
-const webUploadFirmware = async (opt, cb, selectedPort = null) => {
+const webUploadFirmware = async (opt, cb, selected = null) => {
     const st = makeStages(cb);
+    const kind = opt.webUpload.kind;
+    // ESP32 / ESP32-S3 over Bluetooth: when Live mode is connected that way, or Bluetooth is the upload method.
+    // Only the app image is sent; the board keeps its bootloader and partition table (needs two app slots).
+    const ble = (kind === 'esp32' || kind === 'esp32s3') &&
+        (!!bleDeviceOf(selected) || getWifiSettings().mode === 'ble');
+    const selectedPort = bleDeviceOf(selected) ? null : selected;
     try {
+        // Must be first: requestDevice needs the click's user activation.
+        const bleDevice = ble ? bleDeviceOf(selected) || await requestBleDevice() : null;
         await sleep(300);
-        const kind = opt.webUpload.kind;
         const esp = !!ESP_LAYOUT[kind];
         const other = ['uf2', 'dfu', 'samba', 'k210', 'microbit'].includes(kind);
         if (!opt.firmware || !(esp || kind.indexOf('avr') === 0 || other)) {
@@ -1441,7 +1458,9 @@ const webUploadFirmware = async (opt, cb, selectedPort = null) => {
         }
         // The Leonardo family flashes through its bootloader: double-tap RESET, then pick the bootloader port.
         let port;
-        if (kind === 'dfu') {
+        if (ble) {
+            port = bleDevice;
+        } else if (kind === 'dfu') {
             if (!navigator.usb) throw new Error('This browser has no WebUSB. Use Chrome or Edge.');
             cb.stdout('Double-tap RESET on the board (the LED fades), then pick it in the browser popup...\n');
             port = await navigator.usb.requestDevice({filters: [{vendorId: 0x2341, productId: 0x0369}]});
@@ -1459,7 +1478,9 @@ const webUploadFirmware = async (opt, cb, selectedPort = null) => {
         st.done('prepare', esp ? 'Ready-made image' : 'Downloaded');
         const {files, hash} = await liveFirmware(opt);
         let result;
-        if (esp) {
+        if (ble) {
+            result = await uploadBle(port, files['code.ino.bin'], getWifiSettings().key, cb.stdout, st);
+        } else if (esp) {
             result = await flashEsp(port, files, kind, cb.stdout, st);
         } else if (kind === 'dfu') {
             result = await flashDfu(port, b64ToBytes(files['code.ino.bin']), cb.stdout, st);
@@ -1483,7 +1504,8 @@ const webUploadFirmware = async (opt, cb, selectedPort = null) => {
     } catch (e) {
         if (st.current) st.fail(st.current, friendlyError(e));
         const k = opt.webUpload.kind;
-        const route = ESP_LAYOUT[k] ? 'esp' : (['uf2', 'dfu', 'samba', 'microbit', 'k210'].includes(k) ? k : 'avr');
+        const route = ble ? 'ble' : ESP_LAYOUT[k] ? 'esp' :
+            (['uf2', 'dfu', 'samba', 'microbit', 'k210'].includes(k) ? k : 'avr');
         cb.error(friendlyError(e), recoveryFor(route, st.current));
     }
 };

@@ -10,6 +10,8 @@ const WEB_SERIAL_ID = '__webserial__';
 const OTHER_ID = '__webserial_other__';
 const BLE_ID = '__webble__';
 const WIFI_ID = '__wifi__';
+// Shown under the cable-free tiles: those links only exist once the live firmware is on the board.
+const LIVE_NOTE = 'Needs live firmware: install it over USB first';
 const WIFI_KEY = 'openblock.wifi.ip';
 const GRANTED_PREFIX = 'granted:';
 // Common USB serial chips, for a readable name next to the board.
@@ -84,8 +86,16 @@ class BrowserSerial {
         this._available = all ?
             {[OTHER_ID]: {name: 'Any USB device', peripheralId: OTHER_ID, rssi: -0}} :
             {[WEB_SERIAL_ID]: {name: 'USB board', peripheralId: WEB_SERIAL_ID, rssi: -0}};
-        if (this._ble) this._available[BLE_ID] = {name: 'Bluetooth board', peripheralId: BLE_ID, rssi: -0};
-        if (this._wifi) this._available[WIFI_ID] = {name: 'Wi-Fi board', peripheralId: WIFI_ID, rssi: -0};
+        if (this._ble) {
+            this._available[BLE_ID] = {
+                name: 'Bluetooth board', note: LIVE_NOTE, peripheralId: BLE_ID, rssi: -0
+            };
+        }
+        if (this._wifi) {
+            this._available[WIFI_ID] = {
+                name: 'Wi-Fi board', note: LIVE_NOTE, peripheralId: WIFI_ID, rssi: -0
+            };
+        }
         this._runtime.emit(rt.PERIPHERAL_LIST_UPDATE, this._available);
         try {
             this._ports = await navigator.serial.getPorts();
@@ -170,7 +180,8 @@ class BrowserSerial {
         // advertising packets, and some scanners only report one of them.
         navigator.bluetooth.requestDevice({
             filters: [{services: [NUS_SERVICE]}, {namePrefix: 'OpenBlock'}],
-            optionalServices: [NUS_SERVICE, NORDIC_SERVICE]
+            // + the update service of the ESP32 live firmware, so "Install live firmware" can reuse this board.
+            optionalServices: [NUS_SERVICE, NORDIC_SERVICE, '6f5e0001-6f5e-4b8a-9c3d-0b10ec4ab1e0']
         })
             .then(device => {
                 this.port = null;

@@ -85,7 +85,8 @@ class CommonPeripheral{
     _webRun (run) {
         const transport = this._serialport && this._serialport.isBrowser ? this._serialport : null;
         const link = transport && transport.isConnected() ? transport.link : null;
-        const port = link ? transport.port : null;
+        // A Bluetooth live link has no SerialPort; it hands over its BluetoothDevice so a wireless update can reuse it.
+        const port = link ? (transport.port || link.device || null) : null;
         return runWebUpload(this._runtime, link, port, run, () => this._serialport === transport,
             () => transport && transport.handleDisconnectError());
     }

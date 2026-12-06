@@ -50,7 +50,7 @@ const DIVECE_OPT = {
     // CPU Frequency: "240MHz (WiFì)"
     // Flash Mode: "QIO 80MHz'
     // Flash Size: "4MB (32Mb)"
-    // Partition Scheme: "Default 4MB with spiffs (1.2MB APP/1.5MB SPIFFS)"
+    // Partition Scheme: "No FS 4MB (2MB APP x2)": both slots fit the live firmware (wireless updates)
     // Core Debug Level: "None"
     // PSRAM: "Disabled"
     // Arduino Runs On: "Core 1"
@@ -59,9 +59,9 @@ const DIVECE_OPT = {
     // JTAG Adapter: "Disabled"
     // Zigbee Mode: "Disabled"
     fqbn: {
-        darwin: 'esp32:esp32:esp32s3:JTAGAdapter=default,PSRAM=disabled,FlashMode=qio,FlashSize=4M,LoopCore=1,EventsCore=1,USBMode=hwcdc,CDCOnBoot=default,MSCOnBoot=default,DFUOnBoot=default,UploadMode=default,PartitionScheme=default,CPUFreq=240,UploadSpeed=460800,DebugLevel=none,EraseFlash=none,ZigbeeMode=default', // eslint-disable-line max-len
-        linux: 'esp32:esp32:esp32s3:JTAGAdapter=default,PSRAM=disabled,FlashMode=qio,FlashSize=4M,LoopCore=1,EventsCore=1,USBMode=hwcdc,CDCOnBoot=default,MSCOnBoot=default,DFUOnBoot=default,UploadMode=default,PartitionScheme=default,CPUFreq=240,UploadSpeed=460800,DebugLevel=none,EraseFlash=none,ZigbeeMode=default', // eslint-disable-line max-len
-        win32: 'esp32:esp32:esp32s3:JTAGAdapter=default,PSRAM=disabled,FlashMode=qio,FlashSize=4M,LoopCore=1,EventsCore=1,USBMode=hwcdc,CDCOnBoot=default,MSCOnBoot=default,DFUOnBoot=default,UploadMode=default,PartitionScheme=default,CPUFreq=240,UploadSpeed=921600,DebugLevel=none,EraseFlash=none,ZigbeeMode=default' // eslint-disable-line max-len
+        darwin: 'esp32:esp32:esp32s3:JTAGAdapter=default,PSRAM=disabled,FlashMode=qio,FlashSize=4M,LoopCore=1,EventsCore=1,USBMode=hwcdc,CDCOnBoot=default,MSCOnBoot=default,DFUOnBoot=default,UploadMode=default,PartitionScheme=no_fs,CPUFreq=240,UploadSpeed=460800,DebugLevel=none,EraseFlash=none,ZigbeeMode=default', // eslint-disable-line max-len
+        linux: 'esp32:esp32:esp32s3:JTAGAdapter=default,PSRAM=disabled,FlashMode=qio,FlashSize=4M,LoopCore=1,EventsCore=1,USBMode=hwcdc,CDCOnBoot=default,MSCOnBoot=default,DFUOnBoot=default,UploadMode=default,PartitionScheme=no_fs,CPUFreq=240,UploadSpeed=460800,DebugLevel=none,EraseFlash=none,ZigbeeMode=default', // eslint-disable-line max-len
+        win32: 'esp32:esp32:esp32s3:JTAGAdapter=default,PSRAM=disabled,FlashMode=qio,FlashSize=4M,LoopCore=1,EventsCore=1,USBMode=hwcdc,CDCOnBoot=default,MSCOnBoot=default,DFUOnBoot=default,UploadMode=default,PartitionScheme=no_fs,CPUFreq=240,UploadSpeed=921600,DebugLevel=none,EraseFlash=none,ZigbeeMode=default' // eslint-disable-line max-len
     }
 };
 

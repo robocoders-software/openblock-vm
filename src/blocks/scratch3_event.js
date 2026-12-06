@@ -36,6 +36,16 @@ class Scratch3EventBlocks {
             event_whenflagclicked: {
                 restartExistingThreads: true
             },
+            // Robotics "begin" hats: in Live mode they start with the green flag (Run), like setup() on the board.
+            event_whenarduinobegin: {
+                restartExistingThreads: true
+            },
+            event_whenmicropythonbegin: {
+                restartExistingThreads: true
+            },
+            event_whenmicrobitbegin: {
+                restartExistingThreads: true
+            },
             event_whenkeypressed: {
                 restartExistingThreads: false
             },
